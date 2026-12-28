@@ -26,7 +26,7 @@ button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible
 button.main{background:var(--accent);border-color:var(--accent);color:#fff}button.on{background:#ffe08a;border-color:#ffe08a}
 button:disabled{opacity:.45;cursor:default}
 #total{font-size:68px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
-#stats{margin-top:14px}.stat{display:grid;grid-template-columns:16px 1fr auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+#many{margin-top:12px;padding:12px;border-radius:8px;background:#fff1d6;color:#5a3a00;font-size:14px}#many button{display:block;margin-top:10px}#many button[hidden]{display:none}#stats{margin-top:14px}.stat{display:grid;grid-template-columns:16px 1fr auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
 .stat i{width:14px;height:14px;border-radius:50%;border:3px solid}.stat b{font-size:20px;font-variant-numeric:tabular-nums}
 .stat small{display:block;color:var(--mute)}
 h2{font-size:15px;margin:24px 0 8px}
@@ -82,6 +82,8 @@ input[type=range]{height:36px}input[type=number],select{font-size:16px;min-heigh
 <aside>
   <div class="note">Всего колоний, без сомнительных</div>
   <div id="total" aria-live="polite">–</div>
+  <div class="note" id="how"></div>
+  <div id="many" hidden><span id="manyT"></span><button id="force">Всё равно показать счёт</button></div>
   <div id="stats">
     <div class="stat"><i style="border-color:var(--ok)"></i><div>Отдельные</div><b id="nSingle">–</b></div>
     <div class="stat"><i style="border-color:var(--clump)"></i><div>Слипшиеся<small id="clInfo"></small></div><b id="nClump">–</b></div>
@@ -93,12 +95,13 @@ input[type=range]{height:36px}input[type=number],select{font-size:16px;min-heigh
   <label>Разделение слипшихся <span id="vSplit"></span><input type="range" id="split" min="-10" max="10" value="0"></label>
   <label>Не считать мельче <span id="vMin"></span><input type="range" id="minD" min="0.2" max="3" step="0.1" value="0.5"></label>
   <label>Диаметр чашки, мм <input type="number" id="dish" min="30" max="200" value="90" style="width:80px;float:right"></label>
-  <label style="clear:both;padding-top:6px">Колонии относительно среды<select id="pol"><option value="0">Определить автоматически</option><option value="1">Светлее среды</option><option value="-1">Темнее среды</option></select></label>
+  <label style="clear:both;padding-top:6px">Какие колонии искать<select id="pol"><option value="0">Нейросеть (обычный режим)</option><option value="2">Круглые, без нейросети</option><option value="1">Любой формы, светлее среды</option><option value="-1">Любой формы, темнее среды</option></select></label>
   </details>
   <h2>Чашки</h2>
   <ul id="list"></ul>
   <div class="acts"><button id="csv" disabled>Таблица для Excel</button><button id="png" disabled>Фото с разметкой</button></div>
   <p class="note">Вспомогательный инструмент: результат нужно проверить глазами. Для официальных записей GMP программа не валидирована.</p>
+  <p class="note">Открытый код, лицензия <a href="LICENSE">AGPL-3.0</a>. Нейросеть YOLO11 (<a href="https://github.com/ultralytics/ultralytics">Ultralytics</a>) обучена на фото <a href="https://doi.org/10.6084/m9.figshare.22022540">Makrai и др.</a> (CC BY 4.0, снимки изменены).</p>
 </aside>
 <input type="file" id="file" accept="image/*" multiple hidden>
 
@@ -130,7 +133,7 @@ function findPlate(d,w,h){
       s/=2*Math.PI*r;if(s>best.s)best={s,x:x*2,y:y*2,r};
     }
   }
-  if(best.s<.3)return{x:w/2,y:h/2,r:Math.min(w,h)*.45,found:false};
+  if(best.s<.3)return{x:w/2,y:h/2,r:Math.min(w,h)*.49,found:false};
   return{x:(best.x+.5)*k,y:(best.y+.5)*k,r:best.r*k*.965,found:true};
 }
 
@@ -260,9 +263,89 @@ function segment(sig,pts,w,h,c,o,openR){
   return{objs:keep,lab,refR,score:all?round*round/all:0};
 }
 
+// Поиск колоний как кругов с чёткой границей; возвращает круги с долей видимой границы.
+function findDiscs(d,w,h,c,o){
+  const pad=4,X0=Math.max(2,Math.floor(c.x-c.r)-pad),Y0=Math.max(2,Math.floor(c.y-c.r)-pad),X1=Math.min(w-3,Math.ceil(c.x+c.r)+pad),Y1=Math.min(h-3,Math.ceil(c.y+c.r)+pad),W=X1-X0+1,H=Y1-Y0+1,N=W*H;
+  const chans=[0,1,2,3].map(()=>new Float32Array(N)),lin=new Float32Array(256);for(let i=0;i<256;i++){const v=i/255;lin[i]=v<=.04045?v/12.92:((v+.055)/1.055)**2.4}
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    let r=0,g=0,b=0;for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const p=((y+Y0+j)*w+x+X0+i)*4;r+=d[p];g+=d[p+1];b+=d[p+2]}
+    r/=9;g/=9;b/=9;const R=lin[r+.5|0],G=lin[g+.5|0],B=lin[b+.5|0],fx=Math.cbrt((.4124*R+.3576*G+.1805*B)/.9505+1e-4),fy=Math.cbrt(.2126*R+.7152*G+.0722*B+1e-4),fz=Math.cbrt((.0193*R+.1192*G+.9505*B)/1.089+1e-4),i=y*W+x,hi=Math.max(r,g,b);
+    chans[0][i]=116*fy-16;chans[1][i]=500*(fx-fy);chans[2][i]=200*(fy-fz);chans[3][i]=100*(1-Math.min(r,g,b)/(hi+8));
+  }
+  const r2=(c.r+1)**2,ins=(x,y)=>(x+X0-c.x)**2+(y+Y0-c.y)**2<=r2,k=2**(-o.sens/6);
+  // тонкие края по яркости и насыщенности: максимум градиента поперёк границы
+  const ang=new Float32Array(N).fill(9),ang2=new Float32Array(N).fill(9),E=[];
+  [[0,ang,1.5],[3,ang2,2.2]].forEach(([ci,out,floor])=>{
+    const f=chans[ci],m=new Float32Array(N),gx=new Float32Array(N),gy=new Float32Array(N),smp=[];
+    for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;gx[i]=(f[i+1-W]+2*f[i+1]+f[i+1+W]-f[i-1-W]-2*f[i-1]-f[i-1+W])/8;gy[i]=(f[i+W-1]+2*f[i+W]+f[i+W+1]-f[i-W-1]-2*f[i-W]-f[i-W+1])/8;m[i]=Math.hypot(gx[i],gy[i]);if(i%11==0&&ins(x,y))smp.push(m[i])}
+    const T=Math.max(floor,median(smp)*3)*k;
+    for(let y=2;y<H-2;y++)for(let x=2;x<W-2;x++){const i=y*W+x,v=m[i];if(v<T||!ins(x,y))continue;const ux=Math.round(gx[i]/v),uy=Math.round(gy[i]/v),s=ux+uy*W;if(v>=m[i+s]&&v>m[i-s]){out[i]=Math.atan2(gy[i],gx[i]);E.push(x,y,gx[i]/v,gy[i]/v)}}
+  });
+  const pxmm=2*c.r/o.dish,rmin=Math.max(3.5,o.minD*pxmm/2),rmax=4.5*pxmm,radii=[];for(let r=rmin;r<=rmax;r+=r<12?1:r<24?1.5:2.5)radii.push(r);
+  const w2=(W>>1)+2,h2=(H>>1)+2,cand=[];
+  for(const r of radii){
+    const acc=new Uint16Array(w2*h2);for(let e=0;e<E.length;e+=4)for(let q=-1;q<=1;q+=2){const x=(E[e]+q*r*E[e+2]+1)>>1,y=(E[e+1]+q*r*E[e+3]+1)>>1;if(x>0&&y>0&&x<w2-1&&y<h2-1)acc[y*w2+x]++}
+    const loc=[];const S=new Uint16Array(w2*h2),need=2*Math.PI*r*.42;
+    for(let y=1;y<h2-1;y++)for(let x=1;x<w2-1;x++){const i=y*w2+x;S[i]=acc[i]+acc[i-1]+acc[i+1]+acc[i-w2]+acc[i+w2]+acc[i-w2-1]+acc[i-w2+1]+acc[i+w2-1]+acc[i+w2+1]}
+    for(let y=1;y<h2-1;y++)for(let x=1;x<w2-1;x++){const i=y*w2+x,v=S[i];if(v>=need&&v>=S[i-1]&&v>S[i+1]&&v>=S[i-w2]&&v>S[i+w2]&&ins(x*2,y*2))loc.push({x:x*2,y:y*2,r,v:v/r})}
+    loc.sort((a,b)=>b.v-a.v);for(const q of loc.slice(0,160))cand.push(q);
+  }
+  const used=new Uint8Array(N),COS=[];
+  // доля окружности, где есть край нужного направления (fresh: не занятый другим кругом)
+  const cover=(x,y,r,fresh)=>{const n=Math.max(14,Math.round(r*2.6));let hit=0;for(let a=0;a<n;a++){const t=6.28318*a/n,cs=Math.cos(t),sn=Math.sin(t);
+      let ok=false;for(const dr of[0,1,-1]){const px=Math.round(x+(r+dr)*cs),py=Math.round(y+(r+dr)*sn);if(px<1||py<1||px>=W-1||py>=H-1)break;const i=py*W+px;if(fresh&&used[i])continue;
+        for(const A of[ang,ang2])if(A[i]<9&&Math.abs(Math.cos(A[i]-t))>.86){ok=true;break}if(ok)break}
+      if(ok)hit++}return hit/n};
+  const refine=q=>{let b={...q,s:cover(q.x,q.y,q.r,false)};for(const st of[2,1])for(let it=0;it<3;it++){let ch=false;const o=b;for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)for(let l=-1;l<=1;l++){const t={x:o.x+i*st,y:o.y+j*st,r:o.r+l*st*.75};if(t.r<rmin*.9)continue;const s=cover(t.x,t.y,t.r,false);if(s>b.s+1e-6){b={...t,s};ch=true}}if(!ch)break}return b};
+  const pre=[];for(const q of cand){const b=refine(q);if(b.s>=.42)pre.push(b)}
+  pre.sort((a,b)=>b.s*Math.min(1,.6+b.r/40)-a.s*Math.min(1,.6+a.r/40));
+  const inner=q=>{const v=[[],[],[],[]];for(let a=0;a<24;a++)for(const f of[.25,.5,.7]){const x=Math.round(q.x+q.r*f*Math.cos(a*.2618)),y=Math.round(q.y+q.r*f*Math.sin(a*.2618));if(x<0||y<0||x>=W||y>=H)continue;for(let c=0;c<4;c++)v[c].push(chans[c][y*W+x])}return v.map(median)};
+  const outer=q=>{const v=[[],[],[],[]];for(let a=0;a<32;a++){const x=Math.round(q.x+(q.r+4)*Math.cos(a*.19635)),y=Math.round(q.y+(q.r+4)*Math.sin(a*.19635));if(x<0||y<0||x>=W||y>=H)continue;for(let c=0;c<4;c++)v[c].push(chans[c][y*W+x])}return v.map(median)};
+  const busy=q=>{let n=0,t=0;const R=q.r*.72;for(let y=Math.ceil(q.y-R);y<=q.y+R;y++)for(let x=Math.ceil(q.x-R);x<=q.x+R;x++){if((x-q.x)**2+(y-q.y)**2>R*R||x<0||y<0||x>=W||y>=H)continue;t++;const i=y*W+x;if(ang[i]<9)n++}return n/Math.max(1,t)};
+  for(const q of pre){q.col=inner(q);q.bg=outer(q);q.busy=busy(q)}
+  const pick=(list,min)=>{used.fill(0);const out=[];for(const q of list){
+    if(out.some(p=>Math.hypot(p.x-q.x,p.y-q.y)<Math.max(p.r,q.r)*.62))continue;
+    q.f=cover(q.x,q.y,q.r,true);if(q.f<min)continue;out.push(q);
+    const R=q.r+2.5,L=Math.max(0,q.r-2.5);for(let y=Math.max(0,Math.floor(q.y-R));y<=Math.min(H-1,q.y+R);y++)for(let x=Math.max(0,Math.floor(q.x-R));x<=Math.min(W-1,q.x+R);x++){const t=(x-q.x)**2+(y-q.y)**2;if(t<=R*R&&t>=L*L)used[y*W+x]=1}
+  }return out};
+  // цвет колоний узнаём по самым чётким и гладким кругам
+  const cd=(a,b)=>Math.sqrt(((a[0]-b[0])/22)**2+((a[1]-b[1])/7)**2+((a[2]-b[2])/9)**2+((a[3]-b[3])/14)**2),con=q=>Math.hypot(q.col[0]-q.bg[0],q.col[1]-q.bg[1],q.col[2]-q.bg[2]);
+  const sure=pick(pre.filter(q=>q.s>=.8&&q.busy<.06&&con(q)>5),.75);if(sure.length<3)return[];
+  let best=null,bw=0;for(const q of sure){let t=0;for(const p of sure)if(cd(p.col,q.col)<1)t+=p.s*p.r*p.r*Math.min(20,con(p));if(t>bw){bw=t;best=q}}
+  let col=best.col;for(let i=0;i<4;i++){const g=sure.filter(p=>cd(p.col,col)<1);col=[0,1,2,3].map(c=>median(g.map(p=>p.col[c])))}
+  const fam=sure.filter(p=>cd(p.col,col)<1);if(fam.length<3)return[];
+  const ref=median(fam.map(p=>p.r)),out=pick(pre.filter(q=>cd(q.col,col)<1.35&&q.busy<.16&&con(q)>4&&q.r>ref*.25&&q.r<ref*2.2),.4*2**(-o.split/10));
+  // сколько колоний обычного размера уместилось бы в границах, которые не вошли в найденные круги
+  let rest=0;const wall=(c.r*.9)**2;for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;if((ang[i]<9||ang2[i]<9)&&!used[i]&&(x+X0-c.x)**2+(y+Y0-c.y)**2<wall)rest++}
+  out.missing=rest/(2*Math.PI*ref);
+  for(const q of out){q.cd=cd(q.col,col);q.con=con(q);q.x+=X0;q.y+=Y0}out.ref=ref;out.col=col;
+  return out;
+}
+
+// Круги -> объекты: касающиеся уверенные круги образуют скопление, слабые идут в сомнительные.
+function fromDiscs(q,w,h,c,o){
+  const missing=q.missing,lab=new Int32Array(w*h),near=new Float32Array(w*h).fill(9),ref=q.ref,shift=o.sens*.012;
+  q=q.filter(p=>{p.q=p.s-.25*p.cd-1.5*p.busy+shift;p.small=p.r<ref*.45&&!(p.cd<.5&&p.busy<.06);p.ok=p.q>=.36&&!p.small;return p.q>=.15});
+  const ids=q.map((_,i)=>i),root=i=>ids[i]==i?i:ids[i]=root(ids[i]);
+  q.forEach((a,i)=>{if(a.ok)for(let j=0;j<i;j++)if(q[j].ok&&Math.hypot(a.x-q[j].x,a.y-q[j].y)<a.r+q[j].r)ids[root(i)]=root(j)});
+  const by=new Map();q.forEach((p,i)=>{const k=root(i);if(!by.has(k))by.set(k,[]);by.get(k).push(p)});
+  const objs=[];let id=0;
+  for(const g of by.values()){id++;
+    let X=0,Y=0,area=0;for(const p of g){X+=p.x/g.length;Y+=p.y/g.length;
+      for(let y=Math.max(0,Math.ceil(p.y-p.r));y<=Math.min(h-1,p.y+p.r);y++)for(let x=Math.max(0,Math.ceil(p.x-p.r));x<=Math.min(w-1,p.x+p.r);x++){const e=Math.hypot(x-p.x,y-p.y)/p.r,i=y*w+x;if(e<=1&&e<near[i]){near[i]=e;lab[i]=id}}
+      area+=Math.PI*p.r*p.r}
+    const p=g[0],far=Math.max(...g.map(p=>Math.hypot(p.x-X,p.y-Y)+p.r)),cat=!p.ok?"unsure":g.length>1?"clump":"single";
+    objs.push({id,x:X,y:Y,area,ratio:Math.max(1,(Math.PI*far*far/area)**2),fill:1,n:g.length,cat,peaks:g.map(p=>({x:Math.round(p.x),y:Math.round(p.y),r:p.r})),
+      why:cat=="clump"?"Слипшиеся колонии.":cat=="single"?"Отдельная колония.":p.small?"Намного мельче остальных: возможно, пузырёк или часть надписи.":p.cd>.7?"Цвет отличается от остальных колоний: возможно, блик или надпись.":"Граница видна только частично: возможно, закрыта соседней колонией."});
+  }
+  return{objs,lab,map:"discs",score:0,crowded:missing>500};
+}
+
 // Пробуем разные признаки и берём тот, где больше всего ровных круглых пятен и меньше мусора.
 function analyze(d,w,h,c,opt){
-  const o=Object.assign({sens:0,split:0,minD:.5,dish:90,pol:0},opt),{pts,maps}=signalMaps(d,w,h,c,o.pol);let best=null;
+  const o=Object.assign({sens:0,split:0,minD:.5,dish:90,pol:0},opt);
+  if(!o.pol){const q=findDiscs(d,w,h,c,o);if(q.length>=3){const r=fromDiscs(q,w,h,c,o);if(r.objs.some(b=>b.cat!="unsure"))return r}}
+  const{pts,maps}=signalMaps(d,w,h,c,o.pol);let best=null;
   maps.forEach((m,i)=>{const r=segment(m(),pts,w,h,c,o);r.map=i;if(!best||r.score>best.score)best=r});
   if(best.refR>4){const i=best.map;best=segment(maps[i](),pts,w,h,c,o,best.refR*.5);best.map=i}
   return best;
@@ -284,6 +367,48 @@ function peaksOf(px,D,w,hRel){
   return par.map((_,i)=>i).filter(i=>par[i]==i).map(i=>({x:pos[i]%w,y:(pos[i]/w)|0,r:top[i]}));
 }
 const dead={};
+
+// Доля участков с перепадами яркости, не объяснёнными найденными колониями: у сплошного роста она очень большая.
+function roughness(d,w,h,c,q){
+  const no=new Uint8Array(w*h),R=c.r*.8,s=Math.max(1,Math.round(c.r/300)),g=(x,y)=>{const i=(y*w+x)*4;return(d[i]+2*d[i+1]+d[i+2])/4};
+  for(const o of q){const r=Math.max(o.w,o.h)*.65;for(let y=Math.max(0,o.y-r|0);y<=Math.min(h-1,o.y+r);y++)for(let x=Math.max(0,o.x-r|0);x<=Math.min(w-1,o.x+r);x++)if((x-o.x)**2+(y-o.y)**2<r*r)no[y*w+x]=1}
+  let a=0,n=0;for(let y=Math.max(s,Math.ceil(c.y-R));y<Math.min(h-s,c.y+R);y+=2)for(let x=Math.max(s,Math.ceil(c.x-R));x<Math.min(w-s,c.x+R);x+=2){if((x-c.x)**2+(y-c.y)**2>R*R)continue;a++;if(!no[y*w+x]&&Math.hypot(g(x+s,y)-g(x-s,y),g(x,y+s)-g(x,y-s))>10)n++}
+  return a?n/a:0;
+}
+// Середина почти того же цвета, что и среда вокруг: это буква, тень или отражение, а не колония.
+function sameAsAgar(d,w,h,q){
+  const lin=v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4},f=t=>Math.cbrt(t+1e-4);
+  const at=(x,y)=>{x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=w||y>=h)return null;const i=(y*w+x)*4,r=lin(d[i]),g=lin(d[i+1]),b=lin(d[i+2]),X=f((.4124*r+.3576*g+.1805*b)/.9505),Y=f(.2126*r+.7152*g+.0722*b),Z=f((.0193*r+.1192*g+.9505*b)/1.089);return[116*Y-16,500*(X-Y),200*(Y-Z)]};
+  const med=v=>[0,1,2].map(k=>median(v.map(p=>p[k])));
+  for(const o of q){const I=[],B=[],by=q.filter(t=>t!==o&&Math.abs(t.x-o.x)<o.r*1.7+t.r*1.15&&Math.abs(t.y-o.y)<o.r*1.7+t.r*1.15);for(let a=0;a<16;a++){const c=Math.cos(a*.3927),s=Math.sin(a*.3927);
+      for(const e of[.15,.35,.5]){const p=at(o.x+c*o.r*e,o.y+s*o.r*e);if(p)I.push(p)}
+      for(const e of[1.45,1.7]){const x=o.x+c*o.r*e,y=o.y+s*o.r*e;if(by.some(t=>Math.hypot(t.x-x,t.y-y)<t.r*1.15))continue;const p=at(x,y);if(p)B.push(p)}}
+    if(I.length&&B.length>11){const i=med(I),b=med(B);o.dif=[0,1,2].map(k=>i[k]-b[k])}}
+  const ok=q.filter(o=>o.dif&&o.p>=.5);if(ok.length<5)return; // не с чем сравнивать
+  const m=[0,1,2].map(k=>median(ok.map(o=>o.dif[k]))),n=Math.hypot(...m);
+  for(const o of q)if(o.dif&&o.p<.7&&Math.hypot(...o.dif)<.3*n&&o.dif[0]*m[0]+o.dif[1]*m[1]+o.dif[2]*m[2]<.25*n*n)o.agar=true;
+}
+// Рамки нейросети -> объекты: уверенные считаются, слабые идут в сомнительные, касающиеся образуют скопление.
+function fromNet(det,d,w,h,c,o){
+  const thr=.35*2**(-o.sens/10),low=thr*.57,mm=2*c.r/o.dish,K=.44; // рамки чуть больше самих колоний
+  let q=det.filter(b=>b.p>=low&&Math.hypot(b.x-c.x,b.y-c.y)<=c.r&&Math.sqrt(b.w*b.h)*2*K>=o.minD*mm).map(b=>({...b,r:Math.sqrt(b.w*b.h)*K,ok:b.p>=thr}));
+  const rough=roughness(d,w,h,c,q),ref=median(q.filter(b=>b.ok).map(b=>b.r));
+  for(const b of q)if(b.ok&&b.p<.5&&b.r<ref*.35){b.ok=false;b.small=true}
+  if(!o.noColor){sameAsAgar(d,w,h,q);for(const b of q)if(b.ok&&b.agar)b.ok=false}
+  const sure=q.filter(b=>b.ok);q=q.filter(b=>b.ok||!sure.some(a=>Math.hypot(a.x-b.x,a.y-b.y)<Math.max(a.r,b.r)*.5));
+  const ids=q.map((_,i)=>i),root=i=>ids[i]==i?i:ids[i]=root(ids[i]);
+  q.forEach((a,i)=>{if(a.ok)for(let j=0;j<i;j++)if(q[j].ok&&Math.hypot(a.x-q[j].x,a.y-q[j].y)<a.r+q[j].r)ids[root(i)]=root(j)});
+  const by=new Map();q.forEach((p,i)=>{const k=root(i);if(!by.has(k))by.set(k,[]);by.get(k).push(p)});
+  const lab=new Int32Array(w*h),near=new Float32Array(w*h).fill(9),objs=[];let id=0;
+  for(const g of [...by.values()].sort((a,b)=>b[0].ok-a[0].ok)){id++;let X=0,Y=0,area=0;
+    for(const p of g){X+=p.x/g.length;Y+=p.y/g.length;area+=Math.PI*p.r*p.r;const e0=p.ok?0:2;
+      for(let y=Math.max(0,Math.ceil(p.y-p.r));y<=Math.min(h-1,p.y+p.r);y++)for(let x=Math.max(0,Math.ceil(p.x-p.r));x<=Math.min(w-1,p.x+p.r);x++){const e=Math.hypot(x-p.x,y-p.y)/p.r,i=y*w+x;if(e<=1&&e+e0<near[i]){near[i]=e+e0;lab[i]=id}}}
+    const p=g[0],far=Math.max(...g.map(p=>Math.hypot(p.x-X,p.y-Y)+p.r)),cat=!p.ok?"unsure":g.length>1?"clump":"single";
+    objs.push({id,x:X,y:Y,area,ratio:Math.max(1,Math.PI*far*far/area),fill:1,n:g.length,cat,peaks:g.map(p=>({x:Math.min(w-1,Math.max(0,Math.round(p.x))),y:Math.min(h-1,Math.max(0,Math.round(p.y))),r:p.r})),
+      why:cat=="clump"?"Слипшиеся колонии.":cat=="single"?"Отдельная колония.":p.small?"Намного мельче остальных: возможно, пузырёк или соринка.":p.agar?"Цвет почти как у среды: возможно, буква, тень или отражение колонии.":`Нейросеть не уверена (${Math.round(p.p*100)}%): возможно, соринка, блик или бледная колония.`});
+  }
+  return{objs,lab,map:"net",score:0,rough,crowded:rough>.5||sure.length>=900};
+}
 
 // Искусственная чашка с известным ответом: для примера и тестов.
 function demoPlate(seed,o){
@@ -314,11 +439,29 @@ function opts(){return{sens:+$("sens").value,split:+$("split").value,minD:+$("mi
 function showOpts(){for(const[a,b]of[["sens","vSens"],["split","vSplit"]]){const v=+$(a).value;$(b).textContent=v>0?"+"+v:v}$("vMin").textContent=(+$("minD").value).toFixed(1).replace(".",",")+" мм"}
 function putOpts(o){for(const k in o)$(k).value=o[k];showOpts()}
 
-function addPlate(name,canvas){
-  const w=canvas.width,h=canvas.height,p={name,canvas,w,h,data:canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data,dec:[],opt:opts()};
-  p.circle=findPlate(p.data,w,h);run(p);plates.push(p);return p;
+// --- нейросеть ---
+const NET=1280,wait=new Map();let wk=null,seq=0;
+function worker(){
+  if(wk)return wk;wk=new Worker("net-worker.js");
+  const fail=t=>{for(const f of wait.values())f.no(Error(t));wait.clear();wk.terminate();wk=null};
+  wk.onmessage=e=>{const m=e.data;if(m.load!==undefined){if(busy)hint(m.load<1?`Первый запуск: загружаю нейросеть, ${Math.round(m.load*100)}%`:"Нейросеть считает колонии…");return}
+    const f=wait.get(m.id);wait.delete(m.id);if(f)m.err?f.no(Error(m.err)):f.yes(m.det)};
+  wk.onerror=e=>fail(e.message||"поток не запустился");return wk;
 }
-function run(p){const r=analyze(p.data,p.w,p.h,p.circle,p.opt);p.base=r.objs;p.lab=r.lab;apply(p)}
+async function detect(p){ // чашка вырезается из исходного фото и приводится к 1280 точкам
+  const src=p.file?await createImageBitmap(p.file):p.canvas,k0=src.width/p.w,c=p.circle,R=c.r*1.06*k0,k=NET/(2*R),x0=c.x*k0-R,y0=c.y*k0-R;
+  const cv=document.createElement("canvas");cv.width=cv.height=NET;const g=cv.getContext("2d",{willReadFrequently:true});g.imageSmoothingQuality="high";g.fillStyle="rgb(114,114,114)";g.fillRect(0,0,NET,NET);g.drawImage(src,-x0*k,-y0*k,src.width*k,src.height*k);if(p.file)src.close();
+  const buf=g.getImageData(0,0,NET,NET).data.buffer,id=++seq;cv.width=cv.height=0;
+  const det=await new Promise((yes,no)=>{const t=setTimeout(()=>{if(wait.delete(id)){no(Error("слишком долго"));if(wk){wk.terminate();wk=null}}},180000),end=f=>v=>{clearTimeout(t);f(v)};wait.set(id,{yes:end(yes),no:end(no)});try{worker().postMessage({id,buf},[buf])}catch(e){wait.delete(id);end(no)(e)}});
+  return det.map(b=>({x:(b.x/k+x0)/k0,y:(b.y/k+y0)/k0,w:b.w/k/k0,h:b.h/k/k0,p:b.p}));
+}
+async function scan(p){const my=p.rev=(p.rev||0)+1;let det=null;busy++;try{det=await detect(p)}catch(e){console.error(e)}busy--;if(p.rev!=my)return;p.det=det;run(p)}
+
+async function addPlate(name,canvas,file){
+  const w=canvas.width,h=canvas.height,p={name,canvas,w,h,data:canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data,dec:[],opt:opts(),file};
+  p.circle=findPlate(p.data,w,h);await scan(p);plates.push(p);return p;
+}
+function run(p){p.net=!p.opt.pol&&!!p.det;const r=p.net?fromNet(p.det,p.data,p.w,p.h,p.circle,p.opt):analyze(p.data,p.w,p.h,p.circle,{...p.opt,pol:p.opt.pol==2?0:p.opt.pol});p.base=r.objs;p.crowded=!!r.crowded;p.lab=r.lab;apply(p)}
 // ручные решения хранятся точками и переживают пересчёт
 function apply(p){
   p.objs=p.base.map(b=>({...b}));const by=new Map(p.objs.map(b=>[b.id,b]));
@@ -329,10 +472,10 @@ function apply(p){
   for(let i=w*2;i<L.length-w*2;i++){const l=L[i];if(!l)continue;if(L[i-1]!=l||L[i+1]!=l||L[i-w]!=l||L[i+w]!=l||L[i-2]!=l||L[i+2]!=l||L[i-2*w]!=l||L[i+2*w]!=l){const k=COL[by.get(l).cat];im.data.set([k[0],k[1],k[2],255],i*4)}}
   c.putImageData(im,0,0);p.overlay=ov;
 }
-function stats(p){const s={single:0,clump:0,groups:0,unsure:0};for(const b of p.objs){if(b.cat=="single")s.single++;else if(b.cat=="clump"){s.clump+=b.n;s.groups++}else if(b.cat=="unsure")s.unsure++}s.total=s.single+s.clump;return s}
+function stats(p){const s={single:0,clump:0,groups:0,unsure:0};for(const b of p.objs){if(b.cat=="single")s.single++;else if(b.cat=="clump"){s.clump+=b.n;s.groups++}else if(b.cat=="unsure")s.unsure++}s.total=s.single+s.clump;s.many=p.crowded&&!p.force;s.text=s.many?"> 300":String(s.total);return s}
 
 function paint(c,p,s,full){ // разметка поверх фото, s — экранный масштаб
-  c.drawImage(p.canvas,0,0);if(!marks&&!full)return;c.drawImage(p.overlay,0,0);
+  c.drawImage(p.canvas,0,0);if(!marks&&!full||p.crowded&&!p.force)return;c.drawImage(p.overlay,0,0);
   c.lineWidth=2/s;c.strokeStyle="#7fe3ff";c.setLineDash([8/s,6/s]);c.beginPath();c.arc(p.circle.x,p.circle.y,p.circle.r,0,7);c.stroke();c.setLineDash([]);
   c.font=`600 ${14/s}px "Segoe UI",sans-serif`;c.textAlign="center";c.textBaseline="middle";
   for(const b of p.objs){const rgb=`rgb(${COL[b.cat]})`,R=b.area?Math.sqrt(b.area/Math.PI)*Math.max(1,Math.sqrt(b.ratio)):9/s;
@@ -351,10 +494,10 @@ function draw(){
 function fit(){if(!cur)return;const W=cv.clientWidth,H=cv.clientHeight;view.s=Math.min(W/cur.w,H/cur.h)*.98;view.x=(W-cur.w*view.s)/2;view.y=(H-cur.h*view.s)/2;draw()}
 function refresh(){
   const on=!!cur;$("empty").hidden=on;$("tools").hidden=!on;$("csv").disabled=$("png").disabled=!on;
-  if(on){const s=stats(cur);$("total").textContent=s.total;$("nSingle").textContent=s.single;$("nClump").textContent=s.clump;$("nUnsure").textContent=s.unsure;
-    $("clInfo").textContent=s.groups?`в ${s.groups} ${word(s.groups,"скоплении","скоплениях","скоплениях")}`:"";$("next").disabled=!s.unsure;
+  if(on){const s=stats(cur);$("total").textContent=s.text;$("nSingle").textContent=s.many?"–":s.single;$("nClump").textContent=s.many?"–":s.clump;$("nUnsure").textContent=s.many?"–":s.unsure;$("how").textContent=cur.net?"Посчитано нейросетью":cur.opt.pol?"Посчитано без нейросети":"Нейросеть не загрузилась, посчитано упрощённым способом: ошибок будет больше. Проверьте интернет и обновите страницу.";$("split").disabled=cur.net;$("many").hidden=!s.many&&s.total<=300;$("manyT").textContent=s.many?"Колоний слишком много, или они слились: точно посчитать по фото нельзя. Лучше взять чашку с большим разведением.":"Больше 300 колоний: обычно такие чашки не учитывают, проверьте по своей методике.";$("force").hidden=!s.many;
+    $("clInfo").textContent=s.groups&&!s.many?`в ${s.groups} ${word(s.groups,"скоплении","скоплениях","скоплениях")}`:"";$("next").disabled=!s.unsure||s.many;
     if(!busy)hint(circleMode?"Тяните край круга, чтобы изменить размер, или середину, чтобы сдвинуть.":!cur.circle.found?"Край чашки не найден. Нажмите «Границы чашки» и поставьте круг вручную.":matchMedia("(pointer:coarse)").matches?"Нажмите на колонию, чтобы исправить, на пустое место, чтобы добавить.":"Клик по колонии: исправить. Клик по пустому месту: добавить. Колесо или щипок: масштаб.")}
-  $("list").replaceChildren(...plates.map(p=>{const li=document.createElement("li"),b=document.createElement("button"),s=stats(p),a=document.createElement("span"),n=document.createElement("span");a.textContent=p.name;n.textContent=s.total+(s.unsure?` + ${s.unsure}?`:"");b.append(a,n);b.className=p===cur?"cur":"";b.onclick=()=>show(p);li.append(b);return li}));
+  $("list").replaceChildren(...plates.map(p=>{const li=document.createElement("li"),b=document.createElement("button"),s=stats(p),a=document.createElement("span"),n=document.createElement("span");a.textContent=p.name;n.textContent=s.text+(s.unsure&&!s.many?` + ${s.unsure}?`:"");b.append(a,n);b.className=p===cur?"cur":"";b.onclick=()=>show(p);li.append(b);return li}));
   draw();
 }
 function hint(t){$("hint").hidden=false;$("hint").textContent=t}
@@ -362,11 +505,11 @@ function show(p){cur=p;sel=null;circleMode=false;$("bCircle").classList.remove("
 function rerun(){if(!cur)return;cur.opt=opts();sel=null;run(cur);refresh()}
 
 async function open(files){
-  const bad=[];busy=1;let last=null;
+  const bad=[];busy++;let last=null;
   for(const f of files){hint(`Считаю: ${f.name}`);await new Promise(r=>setTimeout(r,20));
     try{const b=await createImageBitmap(f),k=Math.min(1,1600/Math.max(b.width,b.height)),c=document.createElement("canvas");c.width=Math.round(b.width*k);c.height=Math.round(b.height*k);
-      const g=c.getContext("2d",{willReadFrequently:true});g.imageSmoothingQuality="high";g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(b,0,0,c.width,c.height);last=addPlate(f.name,c)}catch(e){console.error(e);bad.push(f.name)}}
-  busy=0;if(last)show(last);else $("hint").hidden=true;
+      const g=c.getContext("2d",{willReadFrequently:true});g.imageSmoothingQuality="high";g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(b,0,0,c.width,c.height);last=await addPlate(f.name,c,f)}catch(e){console.error(e);bad.push(f.name)}}
+  busy--;if(last)show(last);else $("hint").hidden=true;
   if(bad.length)alert("Не удалось открыть: "+bad.join(", ")+".\nНужен JPG или PNG. Фото HEIC с iPhone сначала сохраните как JPG.");
 }
 
@@ -391,7 +534,7 @@ cv.onpointerdown=e=>{if(!cur)return;cv.setPointerCapture(e.pointerId);const p=pt
 cv.onpointermove=e=>{if(fingers.has(e.pointerId))fingers.set(e.pointerId,pt(e));if(pinch&&fingers.size==2){const q=two();view.x+=q.X-pinch.X;view.y+=q.Y-pinch.Y;zoomAt(q.X,q.Y,view.s*q.d/pinch.d);pinch=q;return}if(!drag)return;const p=pt(e);if(Math.hypot(p.X-drag.p.X,p.Y-drag.p.Y)>(e.pointerType=="touch"?10:4))drag.moved=true;if(!drag.moved)return;
   if(circleMode){const c=drag.c;cur.circle=drag.edge?{...c,found:true,r:Math.max(40,Math.hypot(p.x-c.x,p.y-c.y))}:{...c,found:true,x:c.x+p.x-drag.p.x,y:c.y+p.y-drag.p.y}}
   else{view.x=drag.vx+p.X-drag.p.X;view.y=drag.vy+p.Y-drag.p.Y}draw()};
-cv.onpointerup=e=>{fingers.delete(e.pointerId);pinch=null;if(!drag)return;const g=drag;drag=null;if(circleMode){if(g.moved){sel=null;run(cur);refresh()}return}if(g.moved)return;
+cv.onpointerup=e=>{fingers.delete(e.pointerId);pinch=null;if(!drag)return;const g=drag;drag=null;if(!circleMode&&!g.moved&&stats(cur).many)return;if(circleMode){if(g.moved){sel=null;const p=cur;hint("Пересчитываю…");scan(p).then(()=>{if(cur===p)refresh()})}return}if(g.moved)return;
   review=false;const p=pt(e),x=Math.round(p.x),y=Math.round(p.y);if(x<0||y<0||x>=cur.w||y>=cur.h){sel=null;return refresh()}
   const l=cur.lab[y*cur.w+x];let b=cur.objs.find(o=>o.id===l&&l);if(!b){let m=(e.pointerType=="touch"?18:10)/view.s;for(const o of cur.objs){const q=Math.max(0,Math.hypot(o.x-x,o.y-y)-(o.area?Math.sqrt(o.area/Math.PI):0));if(q<m){m=q;b=o}}}
   if(b)sel=b;else if(sel)sel=null;else if(Math.hypot(x-cur.circle.x,y-cur.circle.y)<=cur.circle.r*1.08){cur.dec.push({x,y,n:1});apply(cur)}refresh()};
@@ -400,18 +543,18 @@ cv.addEventListener("wheel",e=>{if(!cur)return;e.preventDefault();const p=pt(e);
 addEventListener("keydown",e=>{if(!sel||/INPUT|SELECT/.test(e.target.tagName))return;if(e.key=="Escape"){sel=null;refresh()}else if(/^[0-9]$/.test(e.key))done(+e.key)});
 
 $("bCircle").onclick=()=>{circleMode=!circleMode;$("bCircle").classList.toggle("on",circleMode);sel=null;refresh()};
-$("bFit").onclick=fit;$("bMarks").onclick=()=>{marks=!marks;$("bMarks").textContent=marks?"Скрыть разметку":"Показать разметку";draw()};
+$("force").onclick=()=>{cur.force=true;refresh()};$("bFit").onclick=fit;$("bMarks").onclick=()=>{marks=!marks;$("bMarks").textContent=marks?"Скрыть разметку":"Показать разметку";draw()};
 let tm;for(const i of["sens","split","minD","dish","pol"])$(i).oninput=()=>{showOpts();clearTimeout(tm);const p=cur;tm=setTimeout(()=>{if(cur===p)rerun()},250)};
 document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>$("file").click());$("file").onchange=e=>{const f=[...e.target.files];e.target.value="";open(f)};
 const st=$("stage");addEventListener("dragover",e=>{e.preventDefault();st.classList.add("drag")});addEventListener("dragleave",e=>{if(!e.relatedTarget)st.classList.remove("drag")});
 addEventListener("drop",e=>{e.preventDefault();st.classList.remove("drag");open([...e.dataTransfer.files])});
 const phone=matchMedia("(max-width:800px)");if(phone.matches)$("cfg").open=false;
 let lastW=innerWidth;addEventListener("resize",()=>{if(!cur)return;if(innerWidth!=lastW){lastW=innerWidth;fit()}else draw()});
-$("demo").onclick=()=>{const q=demoPlate(7),c=document.createElement("canvas");c.width=q.w;c.height=q.h;c.getContext("2d").putImageData(new ImageData(q.d,q.w,q.h),0,0);show(addPlate("Пример (нарисованная чашка)",c))};
+$("demo").onclick=async()=>{hint("Считаю…");const q=demoPlate(7),c=document.createElement("canvas");c.width=q.w;c.height=q.h;c.getContext("2d").putImageData(new ImageData(q.d,q.w,q.h),0,0);show(await addPlate("Пример (нарисованная чашка)",c))};
 function save(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-$("csv").onclick=()=>{const q=v=>`"${String(v).replace(/^[=+@-]/,"'$&").replace(/"/g,'""')}"`,rows=[["Файл","Всего колоний","Отдельные","Слипшиеся","Скоплений","Сомнительные","Ручных правок"].map(q).join(";")];
-  for(const p of plates){const s=stats(p);rows.push([q(p.name),s.total,s.single,s.clump,s.groups,s.unsure,p.dec.length].join(";"))}save(new Blob(["\ufeff"+rows.join("\r\n")],{type:"text/csv"}),"колонии.csv")};
-$("png").onclick=()=>{const c=document.createElement("canvas");c.width=cur.w;c.height=cur.h+50;const g=c.getContext("2d"),s=stats(cur);paint(g,cur,1,true);g.fillStyle="#111";g.fillRect(0,cur.h,cur.w,50);g.fillStyle="#fff";g.textAlign="left";g.font='600 20px "Segoe UI",sans-serif';g.fillText(`Всего ${s.total}: отдельные ${s.single}, слипшиеся ${s.clump}. Сомнительные: ${s.unsure}`,16,cur.h+25,cur.w-32);
+$("csv").onclick=()=>{const q=v=>`"${String(v).replace(/^[=+@-]/,"'$&").replace(/"/g,'""')}"`,rows=[["Файл","Всего колоний","Отдельные","Слипшиеся","Скоплений","Сомнительные","Ручных правок","Примечание","Способ"].map(q).join(";")];
+  for(const p of plates){const s=stats(p);rows.push((s.many?[q(p.name),q("> 300"),"","","","",p.dec.length,q("Слишком много для подсчёта"),q(p.net?"Нейросеть":"Без нейросети")]:[q(p.name),s.total,s.single,s.clump,s.groups,s.unsure,p.dec.length,q(s.total>300?"Больше 300":""),q(p.net?"Нейросеть":"Без нейросети")]).join(";"))}save(new Blob(["\ufeff"+rows.join("\r\n")],{type:"text/csv"}),"колонии.csv")};
+$("png").onclick=()=>{const c=document.createElement("canvas");c.width=cur.w;c.height=cur.h+50;const g=c.getContext("2d"),s=stats(cur);paint(g,cur,1,true);g.fillStyle="#111";g.fillRect(0,cur.h,cur.w,50);g.fillStyle="#fff";g.textAlign="left";g.font='600 20px "Segoe UI",sans-serif';g.fillText(s.many?"Больше 300 колоний: слишком много для подсчёта":`Всего ${s.total}: отдельные ${s.single}, слипшиеся ${s.clump}. Сомнительные: ${s.unsure}`,16,cur.h+25,cur.w-32);
   c.toBlob(b=>save(b,cur.name.replace(/\.\w+$/,"")+" разметка.png"))};
 showOpts();
 </script>
