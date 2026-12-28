@@ -131,7 +131,7 @@ function findPlate(d,w,h){
     }
   }
   if(best.s<.3)return{x:w/2,y:h/2,r:Math.min(w,h)*.45,found:false};
-  return{x:(best.x+.5)*k,y:(best.y+.5)*k,r:best.r*k*.93,found:true};
+  return{x:(best.x+.5)*k,y:(best.y+.5)*k,r:best.r*k*.965,found:true};
 }
 
 function dist2(mask,w,h){ // точное евклидово расстояние до фона
@@ -166,8 +166,8 @@ function fillHoles(mask,w,h,maxHole){
 }
 
 // Отличие каждой точки от местного фона среды (в единицах Lab).
-function signalMap(d,w,h,c,pol){
-  const N=w*h,L=new Float32Array(N),A=new Float32Array(N),B=new Float32Array(N),inside=new Uint8Array(N);
+function signalMaps(d,w,h,c,pol){
+  const N=w*h,L=new Float32Array(N),A=new Float32Array(N),B=new Float32Array(N),U=new Float32Array(N),inside=new Uint8Array(N);
   const lin=new Float32Array(256);for(let i=0;i<256;i++){const v=i/255;lin[i]=v<=.04045?v/12.92:((v+.055)/1.055)**2.4}
   const F=new Float32Array(4097);for(let i=0;i<=4096;i++){const t=i/4096;F[i]=t>.008856?Math.cbrt(t):7.787*t+16/116}
   const f=t=>F[Math.min(4096,(t*4096+.5)|0)];
@@ -178,27 +178,36 @@ function signalMap(d,w,h,c,pol){
     let r=0,g=0,b=0;for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++){const p=(i+j*w+k)*4;r+=lin[d[p]];g+=lin[d[p+1]];b+=lin[d[p+2]]}
     r/=9;g/=9;b/=9;const X=f((.4124*r+.3576*g+.1805*b)/.9505),Y=f(.2126*r+.7152*g+.0722*b),Z=f((.0193*r+.1192*g+.9505*b)/1.089);
     L[i]=116*Y-16;A[i]=500*(X-Y);B[i]=200*(Y-Z);
+    let u=0;for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++){const p=(i+j*w+k)*4,hi=Math.max(d[p],d[p+1],d[p+2]);u+=hi?1-Math.min(d[p],d[p+1],d[p+2])/hi:0}U[i]=100*u/9;
   }
   // фон: медианы по ячейкам, затем медиана по широкому окну
   const G=72,cs=2*c.r/G,cell=Array.from({length:G*G},()=>[]),gi=v=>Math.max(0,Math.min(G-1,Math.floor(v/cs)));
   for(let k=0;k<pts.length;k+=2){const i=pts[k];cell[gi(((i/w)|0)-c.y+c.r)*G+gi(i%w-c.x+c.r)].push(i)}
-  const bg=[L,A,B].map(ch=>{
+  const bg=[L,A,B,U].map(ch=>{
     const m=cell.map(a=>a.length>3?median(a.map(i=>ch[i])):NaN),o=new Float32Array(G*G),R=7;
     for(let y=0;y<G;y++)for(let x=0;x<G;x++){const a=[];for(let j=Math.max(0,y-R);j<=Math.min(G-1,y+R);j++)for(let i=Math.max(0,x-R);i<=Math.min(G-1,x+R);i++){const v=m[j*G+i];if(v===v)a.push(v)}o[y*G+x]=a.length?median(a):NaN}
     const all=median(Array.from(o).filter(v=>v===v));return o.map(v=>v===v?v:all);
   });
   const at=(o,x,y)=>{x=Math.max(0,Math.min(G-1.001,(x-c.x+c.r)/cs-.5));y=Math.max(0,Math.min(G-1.001,(y-c.y+c.r)/cs-.5));const i=x|0,j=y|0,u=x-i,v=y-j,p=j*G+i;return(o[p]*(1-u)+o[p+1]*u)*(1-v)+(o[p+G]*(1-u)+o[p+G+1]*u)*v};
-  let up=0,dn=0;
-  for(const i of pts){const x=i%w,y=(i/w)|0;L[i]-=at(bg[0],x,y);A[i]-=at(bg[1],x,y);B[i]-=at(bg[2],x,y);if(L[i]>6)up+=L[i];else if(L[i]<-6)dn-=L[i]}
-  if(!pol)pol=up>=dn?1:-1;
-  const sig=new Float32Array(N);
-  for(const i of pts)sig[i]=Math.max(0,pol*L[i]+.7*Math.hypot(A[i],B[i]));
-  return{sig,inside,pts,pol};
+  for(const i of pts){const x=i%w,y=(i/w)|0;L[i]-=at(bg[0],x,y);A[i]-=at(bg[1],x,y);B[i]-=at(bg[2],x,y);U[i]-=at(bg[3],x,y)}
+  // признаки: светлее, темнее, бледнее (не зависит от теней и бликов), насыщеннее среды
+  const mk=fn=>{const o=new Float32Array(N);for(const i of pts)o[i]=Math.max(0,fn(i));return o},ch=i=>.7*Math.hypot(A[i],B[i]);
+  const light=()=>mk(i=>L[i]+ch(i)),dark=()=>mk(i=>ch(i)-L[i]),pale=()=>mk(i=>-U[i]),vivid=()=>mk(i=>U[i]);
+  return{pts,maps:pol>0?[light,pale]:pol<0?[dark,vivid]:[light,dark,pale,vivid]};
 }
 
-function analyze(d,w,h,c,opt){
-  const o=Object.assign({sens:0,split:0,minD:.5,dish:90,pol:0},opt),N=w*h;
-  const{sig,inside,pts,pol}=signalMap(d,w,h,c,o.pol);
+// Срезает всё тоньше заданного радиуса (хвосты бликов, буквы), целые мелкие пятна оставляет.
+function opening(mask,w,h,r){
+  const D=dist2(mask,w,h),out=new Uint8Array(w*h);for(let i=0;i<out.length;i++)out[i]=D[i]>r*r?0:1;
+  const E=dist2(out,w,h),{list}=components(mask,w,h);
+  for(let q=1;q<list.length;q++){const px=list[q];let core=false;for(const p of px)if(!out[p]){core=true;break}
+    for(const p of px)out[p]=core?(E[p]<=(r+.7)**2?3:2):3}
+  for(let i=0;i<out.length;i++)out[i]=out[i]==3?1:0;
+  return out;
+}
+
+function segment(sig,pts,w,h,c,o,openR){
+  const N=w*h;
   const samp=[];for(let k=0;k<pts.length;k+=7)samp.push(sig[pts[k]]);
   const m=median(samp),sd=1.4826*median(samp.map(v=>Math.abs(v-m)));
   const k=2**(-o.sens/6),noise=Math.max(6,m+5*sd)*k;
@@ -210,30 +219,53 @@ function analyze(d,w,h,c,opt){
   for(let q=1;q<rough.list.length;q++){const px=rough.list[q];if(px.length<minA*.6)continue;
     const s=Float32Array.from(px,p=>sig[p]).sort(),t=Math.max(T,s[Math.floor(s.length*.85)]*.5);for(const p of px)if(sig[p]>=t)mask[p]=1}
   fillHoles(mask,w,h,plateA*.01);
+  if(openR)mask=opening(mask,w,h,openR);
   const D=dist2(mask,w,h),{lab,list}=components(mask,w,h);
-  const objs=[],hRel=.1*2**(-o.split/5);
+  const objs=[],hRel=.06*2**(-o.split/5);
   for(let q=1;q<list.length;q++){
     const px=list[q],A=px.length;if(A<minA){for(const p of px)lab[p]=0;continue}
     let sx=0,sy=0,ss=0,edge=false;for(const p of px){const x=p%w,y=(p/w)|0;sx+=x;sy+=y;ss+=sig[p];if(!edge&&(x-c.x)**2+(y-c.y)**2>(c.r-2)**2)edge=true}
     const cx=sx/A,cy=sy/A;let xx=1/12,yy=1/12,xy=0;for(const p of px){const x=p%w-cx,y=((p/w)|0)-cy;xx+=x*x/A;yy+=y*y/A;xy+=x*y/A}
     const root=Math.sqrt((xx-yy)**2/4+xy*xy),l1=(xx+yy)/2+root,l2=Math.max(.05,(xx+yy)/2-root);
     const ratio=Math.sqrt(l1/l2),fill=A/(4*Math.PI*Math.sqrt(l1*l2));
-    if(edge&&ratio>5){for(const p of px)lab[p]=0;continue} // дуга бортика
-    objs.push({id:q,x:cx,y:cy,area:A,ratio,fill,sig:ss/A,edge,peaks:peaksOf(px,D,w,hRel)});
+    objs.push({id:q,x:cx,y:cy,area:A,ratio,fill,xx,yy,xy,sig:ss/A,edge,peaks:peaksOf(px,D,w,hRel)});
   }
-  const good=objs.filter(b=>b.peaks.length==1&&b.ratio<1.3&&b.fill>.93&&!b.edge),ref=good.length>=3?median(good.map(b=>b.area)):0,refS=good.length>=3?median(good.map(b=>b.sig)):0;
+  // эталон размера: взвешенная по площади медиана круглых одиночных пятен
+  const good=objs.filter(b=>b.peaks.length==1&&b.ratio<1.25&&b.fill>.93&&!b.edge).sort((a,b)=>a.area-b.area);
+  let half=good.reduce((a,b)=>a+b.area,0)/2,ref=0;if(good.length>2)for(const b of good){half-=b.area;if(half<=0){ref=b.area;break}}
+  const refS=ref?median(good.map(b=>b.sig)):0,refR=Math.sqrt(ref/Math.PI),keep=[];
+  let round=0,all=0;const inC=p=>(p%w-c.x)**2+(((p/w)|0)-c.y)**2<c.r*c.r;
   for(const b of objs){
-    b.n=b.peaks.length;let why="";
-    if(b.edge)why="Касается границы области подсчёта.";
+    all+=b.area;const thick=b.peaks.reduce((a,q)=>Math.max(a,q.r),0),regular=b.fill>.88&&b.ratio<2.6;
+    if(regular)round+=b.area;
+    // царапины, буквы, дуги бортика: тонкие и не круглые
+    if((ref&&thick<refR*.5&&!(b.ratio<1.35&&b.fill>.9))||(b.edge&&b.ratio>3&&b.fill<.88)||b.ratio>7){for(const p of list[b.id])lab[p]=0;continue}
+    // резкость края: у колонии перепад чёткий, у блика размытый
+    const step=[];for(const p of list[b.id])for(const v of[1,-1,w,-w])if(lab[p+v]!=b.id&&lab[p-3*v]==b.id&&!lab[p+4*v]&&inC(p+4*v))step.push((sig[p-3*v]-sig[p+4*v])/b.sig);
+    keep.push(b);b.n=b.peaks.length;let why="";
+    if(b.edge&&!(b.ratio<1.35&&b.fill>.92&&(!ref||b.area>ref*.4&&b.area<ref*2)))why="Касается границы области подсчёта.";
     else if(b.fill<.72&&b.n<3)why="Неправильная форма: возможно, надпись, царапина или блик.";
-    else if(b.n==1&&(b.ratio>1.4||b.fill<.88))why="Вытянутая форма: возможно, слиплись две колонии.";
+    else if(b.n==1&&(b.ratio>1.3||b.fill<.88)){
+      why="Вытянутая форма: возможно, слиплись две колонии.";
+      if(ref&&b.area>ref*1.15){b.n=2;if(b.fill>.93&&b.ratio>1.3&&b.ratio<2.1&&b.area<ref*2.3)why="";
+        const a=.5*Math.atan2(2*b.xy,b.xx-b.yy),e=Math.sqrt(b.area/Math.PI)*.5,X=e*Math.cos(a),Y=e*Math.sin(a),r=b.peaks[0].r;
+        b.peaks=[{x:Math.round(b.x+X),y:Math.round(b.y+Y),r},{x:Math.round(b.x-X),y:Math.round(b.y-Y),r}]}}
     else if(ref&&b.area<ref*.12)why="Намного мельче остальных: возможно, пузырёк или соринка.";
     else if(refS&&b.sig<refS*.35)why="Намного бледнее остальных.";
     else if(ref&&b.n>1&&b.area>ref*b.n*3)why="Большое слияние: число колоний внутри оценить трудно.";
     else if(b.area>plateA*.06)why="Очень крупное пятно: возможно, сплошной рост.";
+    if(!why&&step.length>8&&median(step)<.6)why="Размытый край: возможно, блик или тень.";
     b.cat=why?"unsure":b.n>1?"clump":"single";b.why=why||(b.n>1?"Слипшиеся колонии.":"Отдельная колония.");
   }
-  return{objs,lab,pol};
+  return{objs:keep,lab,refR,score:all?round*round/all:0};
+}
+
+// Пробуем разные признаки и берём тот, где больше всего ровных круглых пятен и меньше мусора.
+function analyze(d,w,h,c,opt){
+  const o=Object.assign({sens:0,split:0,minD:.5,dish:90,pol:0},opt),{pts,maps}=signalMaps(d,w,h,c,o.pol);let best=null;
+  maps.forEach((m,i)=>{const r=segment(m(),pts,w,h,c,o);r.map=i;if(!best||r.score>best.score)best=r});
+  if(best.refR>4){const i=best.map;best=segment(maps[i](),pts,w,h,c,o,best.refR*.5);best.map=i}
+  return best;
 }
 
 // Вершины карты расстояний; соседние сливаются, если перемычка между ними почти не уже их самих.
@@ -263,11 +295,11 @@ function demoPlate(seed,o){
   for(let i=0;i<o.pairs;i++){const r=rr(),r2=r*(.8+rnd()*.3),[x,y]=spot(r*3),a=rnd()*6.283,e=(r+r2)*(.72+rnd()*.2);cols.push({x,y,r},{x:x+e*Math.cos(a),y:y+e*Math.sin(a),r:r2})}
   for(let i=0;i<o.singles;i++){const r=rr(),[x,y]=spot(r);cols.push({x,y,r})}
   const d=new Uint8ClampedArray(S*S*4),ag=o.dark?[226,206,160]:[150,62,48],cl=o.dark?[120,40,60]:[238,226,196];
-  for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+  for(let y=0;y<S;y++){const near=cols.filter(k=>Math.abs(y-k.y)<k.r+1.5);for(let x=0;x<S;x++){
     const q=Math.hypot(x-c,y-c),sh=1+.12*(x-y)/S;let p=q>R*1.02?[52,58,60]:q>R*.97?[196,202,204]:ag.map(v=>v*sh);
-    if(q<R*.97)for(const k of cols){const e=Math.hypot(x-k.x,y-k.y);if(e<k.r+1.5){const a=Math.min(1,(k.r+1.5-e)/3);p=p.map((v,i)=>v*(1-a)+cl[i]*sh*a)}}
+    if(q<R*.97)for(const k of near){const e=Math.hypot(x-k.x,y-k.y);if(e<k.r+1.5){const a=Math.min(1,(k.r+1.5-e)/3);p=p.map((v,i)=>v*(1-a)+cl[i]*sh*a)}}
     const n=(rnd()+rnd()+rnd()-1.5)*2*o.noise,i=(y*S+x)*4;d[i]=p[0]+n;d[i+1]=p[1]+n;d[i+2]=p[2]+n;d[i+3]=255;
-  }
+  }}
   return{d,w:S,h:S,total:cols.length,cols,clumped:o.pairs*2};
 }
 </script>
@@ -362,7 +394,7 @@ cv.onpointermove=e=>{if(fingers.has(e.pointerId))fingers.set(e.pointerId,pt(e));
 cv.onpointerup=e=>{fingers.delete(e.pointerId);pinch=null;if(!drag)return;const g=drag;drag=null;if(circleMode){if(g.moved){sel=null;run(cur);refresh()}return}if(g.moved)return;
   review=false;const p=pt(e),x=Math.round(p.x),y=Math.round(p.y);if(x<0||y<0||x>=cur.w||y>=cur.h){sel=null;return refresh()}
   const l=cur.lab[y*cur.w+x];let b=cur.objs.find(o=>o.id===l&&l);if(!b){let m=(e.pointerType=="touch"?18:10)/view.s;for(const o of cur.objs){const q=Math.max(0,Math.hypot(o.x-x,o.y-y)-(o.area?Math.sqrt(o.area/Math.PI):0));if(q<m){m=q;b=o}}}
-  if(b)sel=b;else if(sel)sel=null;else{cur.dec.push({x,y,n:1});apply(cur)}refresh()};
+  if(b)sel=b;else if(sel)sel=null;else if(Math.hypot(x-cur.circle.x,y-cur.circle.y)<=cur.circle.r*1.08){cur.dec.push({x,y,n:1});apply(cur)}refresh()};
 cv.onpointercancel=e=>{fingers.delete(e.pointerId);pinch=null;drag=null};
 cv.addEventListener("wheel",e=>{if(!cur)return;e.preventDefault();const p=pt(e);zoomAt(p.X,p.Y,view.s*Math.exp(-e.deltaY*.0015))},{passive:false});
 addEventListener("keydown",e=>{if(!sel||/INPUT|SELECT/.test(e.target.tagName))return;if(e.key=="Escape"){sel=null;refresh()}else if(/^[0-9]$/.test(e.key))done(+e.key)});
