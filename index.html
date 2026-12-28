@@ -94,7 +94,7 @@ input[type=range]{height:36px}input[type=number],select{font-size:16px;min-heigh
   <details id="cfg" open><summary>Настройка поиска</summary>
   <label>Чувствительность <span id="vSens"></span><input type="range" id="sens" min="-10" max="10" value="0"></label>
   <label>Разделение слипшихся <span id="vSplit"></span><input type="range" id="split" min="-10" max="10" value="0"></label>
-  <label>Не считать мельче <span id="vMin"></span><input type="range" id="minD" min="0.2" max="3" step="0.1" value="0.5"></label>
+  <label>Не считать мельче <span id="vMin"></span><input type="range" id="minD" min="0.2" max="3" step="0.1" value="0.3"></label>
   <label>Диаметр чашки, мм <input type="number" id="dish" min="30" max="200" value="90" style="width:80px;float:right"></label>
   <label style="clear:both;padding-top:6px">Какие колонии искать<select id="pol"><option value="0">Нейросеть (обычный режим)</option><option value="2">Круглые, без нейросети</option><option value="1">Любой формы, светлее среды</option><option value="-1">Любой формы, темнее среды</option></select></label>
   </details>
@@ -102,7 +102,7 @@ input[type=range]{height:36px}input[type=number],select{font-size:16px;min-heigh
   <ul id="list"></ul>
   <div class="acts"><button id="csv" disabled>Таблица для Excel</button><button id="png" disabled>Фото с разметкой</button></div>
   <p class="note">Вспомогательный инструмент: результат нужно проверить глазами. Для официальных записей GMP программа не валидирована.</p>
-  <p class="note">Открытый код, лицензия <a href="LICENSE">AGPL-3.0</a>. Нейросеть YOLO11 (<a href="https://github.com/ultralytics/ultralytics">Ultralytics</a>) обучена на фото <a href="https://doi.org/10.6084/m9.figshare.22022540">Makrai и др.</a> (CC BY 4.0, снимки изменены).</p>
+  <p class="note">Открытый код, лицензия <a href="LICENSE">AGPL-3.0</a>. Нейросеть YOLO11 (<a href="https://github.com/ultralytics/ultralytics">Ultralytics</a>) обучена на фото <a href="https://doi.org/10.6084/m9.figshare.22022540">Makrai и др.</a>, <a href="https://doi.org/10.5281/zenodo.18505210">Micro Colonies</a>, <a href="https://github.com/preste-ai/CFUCounter">CFUCounter</a> (CC BY 4.0) и <a href="https://github.com/helloworld-UwU/CEDRIC-dataset">CEDRIC</a> (MIT), снимки изменены.</p>
 </aside>
 <input type="file" id="file" accept="image/*" multiple hidden>
 
@@ -462,7 +462,7 @@ async function addPlate(name,canvas,file){
   const w=canvas.width,h=canvas.height,p={name,canvas,w,h,data:canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data,dec:[],opt:opts(),file};
   p.circle=findPlate(p.data,w,h);await scan(p);plates.push(p);return p;
 }
-function run(p){p.net=!p.opt.pol&&!!p.det;const r=p.net?fromNet(p.det,p.data,p.w,p.h,p.circle,p.opt):analyze(p.data,p.w,p.h,p.circle,{...p.opt,pol:p.opt.pol==2?0:p.opt.pol});p.base=r.objs;p.crowded=!!r.crowded;p.over=!!r.over;p.lab=r.lab;apply(p)}
+function run(p){p.net=!p.opt.pol&&!!p.det;const r=p.net?fromNet(p.det,p.data,p.w,p.h,p.circle,p.opt):analyze(p.data,p.w,p.h,p.circle,{...p.opt,minD:Math.max(.5,p.opt.minD),pol:p.opt.pol==2?0:p.opt.pol});p.base=r.objs;p.crowded=!!r.crowded;p.over=!!r.over;p.lab=r.lab;apply(p)}
 // ручные решения хранятся точками и переживают пересчёт
 function apply(p){
   p.objs=p.base.map(b=>({...b}));const by=new Map(p.objs.map(b=>[b.id,b]));

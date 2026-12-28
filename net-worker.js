@@ -1,6 +1,7 @@
 // Нейросеть в отдельном потоке: вход RGBA 1280x1280, выход рамки колоний. Фото никуда не отправляются.
 "use strict";
-const N=1280,CACHE="colony-model-1";let ready=null;
+const N=1280,CACHE="colony-model-2";let ready=null;
+try{caches.delete("colony-model-1")}catch{} // прежняя модель больше не нужна
 async function get(name,size,part){ // большие файлы скачиваются один раз и хранятся в браузере
   let c=null;try{c=await caches.open(CACHE);const h=await c.match(name);if(h)return new Uint8Array(await h.arrayBuffer())}catch{}
   const r=await fetch(name);if(!r.ok)throw Error(name+": "+r.status);
