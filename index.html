@@ -26,6 +26,7 @@ button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible
 button.main{background:var(--accent);border-color:var(--accent);color:#fff}button.on{background:#ffe08a;border-color:#ffe08a}
 button:disabled{opacity:.45;cursor:default}
 #total{font-size:68px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
+#total.words{font-size:36px!important;line-height:1.3}
 #many{margin-top:12px;padding:12px;border-radius:8px;background:#fff1d6;color:#5a3a00;font-size:14px}#many button{display:block;margin-top:10px}#many button[hidden]{display:none}#stats{margin-top:14px}.stat{display:grid;grid-template-columns:16px 1fr auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
 .stat i{width:14px;height:14px;border-radius:50%;border:3px solid}.stat b{font-size:20px;font-variant-numeric:tabular-nums}
 .stat small{display:block;color:var(--mute)}
@@ -407,7 +408,7 @@ function fromNet(det,d,w,h,c,o){
     objs.push({id,x:X,y:Y,area,ratio:Math.max(1,Math.PI*far*far/area),fill:1,n:g.length,cat,peaks:g.map(p=>({x:Math.min(w-1,Math.max(0,Math.round(p.x))),y:Math.min(h-1,Math.max(0,Math.round(p.y))),r:p.r})),
       why:cat=="clump"?"Слипшиеся колонии.":cat=="single"?"Отдельная колония.":p.small?"Намного мельче остальных: возможно, пузырёк или соринка.":p.agar?"Цвет почти как у среды: возможно, буква, тень или отражение колонии.":`Нейросеть не уверена (${Math.round(p.p*100)}%): возможно, соринка, блик или бледная колония.`});
   }
-  return{objs,lab,map:"net",score:0,rough,crowded:rough>.5||sure.length>=900};
+  return{objs,lab,map:"net",score:0,rough,crowded:rough>.5||sure.length>1000,over:rough<=.5&&sure.length>1000};
 }
 
 // Искусственная чашка с известным ответом: для примера и тестов.
@@ -461,7 +462,7 @@ async function addPlate(name,canvas,file){
   const w=canvas.width,h=canvas.height,p={name,canvas,w,h,data:canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data,dec:[],opt:opts(),file};
   p.circle=findPlate(p.data,w,h);await scan(p);plates.push(p);return p;
 }
-function run(p){p.net=!p.opt.pol&&!!p.det;const r=p.net?fromNet(p.det,p.data,p.w,p.h,p.circle,p.opt):analyze(p.data,p.w,p.h,p.circle,{...p.opt,pol:p.opt.pol==2?0:p.opt.pol});p.base=r.objs;p.crowded=!!r.crowded;p.lab=r.lab;apply(p)}
+function run(p){p.net=!p.opt.pol&&!!p.det;const r=p.net?fromNet(p.det,p.data,p.w,p.h,p.circle,p.opt):analyze(p.data,p.w,p.h,p.circle,{...p.opt,pol:p.opt.pol==2?0:p.opt.pol});p.base=r.objs;p.crowded=!!r.crowded;p.over=!!r.over;p.lab=r.lab;apply(p)}
 // ручные решения хранятся точками и переживают пересчёт
 function apply(p){
   p.objs=p.base.map(b=>({...b}));const by=new Map(p.objs.map(b=>[b.id,b]));
@@ -472,7 +473,7 @@ function apply(p){
   for(let i=w*2;i<L.length-w*2;i++){const l=L[i];if(!l)continue;if(L[i-1]!=l||L[i+1]!=l||L[i-w]!=l||L[i+w]!=l||L[i-2]!=l||L[i+2]!=l||L[i-2*w]!=l||L[i+2*w]!=l){const k=COL[by.get(l).cat];im.data.set([k[0],k[1],k[2],255],i*4)}}
   c.putImageData(im,0,0);p.overlay=ov;
 }
-function stats(p){const s={single:0,clump:0,groups:0,unsure:0};for(const b of p.objs){if(b.cat=="single")s.single++;else if(b.cat=="clump"){s.clump+=b.n;s.groups++}else if(b.cat=="unsure")s.unsure++}s.total=s.single+s.clump;s.many=p.crowded&&!p.force;s.text=s.many?"> 300":String(s.total);return s}
+function stats(p){const s={single:0,clump:0,groups:0,unsure:0};for(const b of p.objs){if(b.cat=="single")s.single++;else if(b.cat=="clump"){s.clump+=b.n;s.groups++}else if(b.cat=="unsure")s.unsure++}s.total=s.single+s.clump;s.many=p.crowded&&!p.force;s.text=s.many?p.over?"> 1000":"Не сосчитать":String(s.total);return s}
 
 function paint(c,p,s,full){ // разметка поверх фото, s — экранный масштаб
   c.drawImage(p.canvas,0,0);if(!marks&&!full||p.crowded&&!p.force)return;c.drawImage(p.overlay,0,0);
@@ -494,7 +495,7 @@ function draw(){
 function fit(){if(!cur)return;const W=cv.clientWidth,H=cv.clientHeight;view.s=Math.min(W/cur.w,H/cur.h)*.98;view.x=(W-cur.w*view.s)/2;view.y=(H-cur.h*view.s)/2;draw()}
 function refresh(){
   const on=!!cur;$("empty").hidden=on;$("tools").hidden=!on;$("csv").disabled=$("png").disabled=!on;
-  if(on){const s=stats(cur);$("total").textContent=s.text;$("nSingle").textContent=s.many?"–":s.single;$("nClump").textContent=s.many?"–":s.clump;$("nUnsure").textContent=s.many?"–":s.unsure;$("how").textContent=cur.net?"Посчитано нейросетью":cur.opt.pol?"Посчитано без нейросети":"Нейросеть не загрузилась, посчитано упрощённым способом: ошибок будет больше. Проверьте интернет и обновите страницу.";$("split").disabled=cur.net;$("many").hidden=!s.many&&s.total<=300;$("manyT").textContent=s.many?"Колоний слишком много, или они слились: точно посчитать по фото нельзя. Лучше взять чашку с большим разведением.":"Больше 300 колоний: обычно такие чашки не учитывают, проверьте по своей методике.";$("force").hidden=!s.many;
+  if(on){const s=stats(cur);$("total").textContent=s.text;$("total").classList.toggle("words",s.many&&!cur.over);$("nSingle").textContent=s.many?"–":s.single;$("nClump").textContent=s.many?"–":s.clump;$("nUnsure").textContent=s.many?"–":s.unsure;$("how").textContent=cur.net?"Посчитано нейросетью":cur.opt.pol?"Посчитано без нейросети":"Нейросеть не загрузилась, посчитано упрощённым способом: ошибок будет больше. Проверьте интернет и обновите страницу.";$("split").disabled=cur.net;$("many").hidden=!s.many&&s.total<=300;$("manyT").textContent=s.many?cur.over?"Больше 1000 колоний: точно посчитать по фото нельзя. Лучше взять чашку с большим разведением.":"Похоже, колонии слились или это сплошной рост: посчитать по фото нельзя. Лучше взять чашку с большим разведением.":"Больше 300 колоний: обычно такие чашки не учитывают, проверьте по своей методике.";$("force").hidden=!s.many;
     $("clInfo").textContent=s.groups&&!s.many?`в ${s.groups} ${word(s.groups,"скоплении","скоплениях","скоплениях")}`:"";$("next").disabled=!s.unsure||s.many;
     if(!busy)hint(circleMode?"Тяните край круга, чтобы изменить размер, или середину, чтобы сдвинуть.":!cur.circle.found?"Край чашки не найден. Нажмите «Границы чашки» и поставьте круг вручную.":matchMedia("(pointer:coarse)").matches?"Нажмите на колонию, чтобы исправить, на пустое место, чтобы добавить.":"Клик по колонии: исправить. Клик по пустому месту: добавить. Колесо или щипок: масштаб.")}
   $("list").replaceChildren(...plates.map(p=>{const li=document.createElement("li"),b=document.createElement("button"),s=stats(p),a=document.createElement("span"),n=document.createElement("span");a.textContent=p.name;n.textContent=s.text+(s.unsure&&!s.many?` + ${s.unsure}?`:"");b.append(a,n);b.className=p===cur?"cur":"";b.onclick=()=>show(p);li.append(b);return li}));
@@ -553,8 +554,9 @@ let lastW=innerWidth;addEventListener("resize",()=>{if(!cur)return;if(innerWidth
 $("demo").onclick=async()=>{hint("Считаю…");const q=demoPlate(7),c=document.createElement("canvas");c.width=q.w;c.height=q.h;c.getContext("2d").putImageData(new ImageData(q.d,q.w,q.h),0,0);show(await addPlate("Пример (нарисованная чашка)",c))};
 function save(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 $("csv").onclick=()=>{const q=v=>`"${String(v).replace(/^[=+@-]/,"'$&").replace(/"/g,'""')}"`,rows=[["Файл","Всего колоний","Отдельные","Слипшиеся","Скоплений","Сомнительные","Ручных правок","Примечание","Способ"].map(q).join(";")];
-  for(const p of plates){const s=stats(p);rows.push((s.many?[q(p.name),q("> 300"),"","","","",p.dec.length,q("Слишком много для подсчёта"),q(p.net?"Нейросеть":"Без нейросети")]:[q(p.name),s.total,s.single,s.clump,s.groups,s.unsure,p.dec.length,q(s.total>300?"Больше 300":""),q(p.net?"Нейросеть":"Без нейросети")]).join(";"))}save(new Blob(["\ufeff"+rows.join("\r\n")],{type:"text/csv"}),"колонии.csv")};
-$("png").onclick=()=>{const c=document.createElement("canvas");c.width=cur.w;c.height=cur.h+50;const g=c.getContext("2d"),s=stats(cur);paint(g,cur,1,true);g.fillStyle="#111";g.fillRect(0,cur.h,cur.w,50);g.fillStyle="#fff";g.textAlign="left";g.font='600 20px "Segoe UI",sans-serif';g.fillText(s.many?"Больше 300 колоний: слишком много для подсчёта":`Всего ${s.total}: отдельные ${s.single}, слипшиеся ${s.clump}. Сомнительные: ${s.unsure}`,16,cur.h+25,cur.w-32);
+  for(const p of plates){const s=stats(p);rows.push((s.many?[q(p.name),q(s.text),"","","","",p.dec.length,q(p.over?"Слишком много для подсчёта":"Колонии слились или сплошной рост"),q(p.net?"Нейросеть":"Без нейросети")]:[q(p.name),s.total,s.single,s.clump,s.groups,s.unsure,p.dec.length,q(s.total>300?"Больше 300":""),q(p.net?"Нейросеть":"Без нейросети")]).join(";"))}save(new Blob(["\ufeff"+rows.join("\r\n")],{type:"text/csv"}),"колонии.csv")};
+const p2=p=>p.over?"Больше 1000 колоний: слишком много для подсчёта":"Колонии слились или сплошной рост: не сосчитать";
+$("png").onclick=()=>{const c=document.createElement("canvas");c.width=cur.w;c.height=cur.h+50;const g=c.getContext("2d"),s=stats(cur);paint(g,cur,1,true);g.fillStyle="#111";g.fillRect(0,cur.h,cur.w,50);g.fillStyle="#fff";g.textAlign="left";g.font='600 20px "Segoe UI",sans-serif';g.fillText(s.many?p2(cur):`Всего ${s.total}: отдельные ${s.single}, слипшиеся ${s.clump}. Сомнительные: ${s.unsure}`,16,cur.h+25,cur.w-32);
   c.toBlob(b=>save(b,cur.name.replace(/\.\w+$/,"")+" разметка.png"))};
 showOpts();
 </script>
