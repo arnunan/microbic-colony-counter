@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Счётчик колоний</title>
+<style>
+:root{--ink:#18302f;--mute:#5b716f;--line:#d3dddb;--bg:#eef3f1;--card:#fff;--ok:#0b8a5f;--clump:#c96a00;--unsure:#c2187a;--accent:#0f5e63}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100vh;display:grid;grid-template-columns:1fr 350px;font:15px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+#stage{position:relative;overflow:hidden;background:#1c2726;min-height:300px}
+canvas#view{display:block;width:100%;height:100%;cursor:crosshair;touch-action:none}
+#empty{position:absolute;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;text-align:center;color:#dfe9e7;padding:24px}
+#empty h1{font-size:28px;margin:0;font-weight:600}#empty p{margin:0;max-width:46ch;color:#a9bbb8}
+#stage.drag{outline:4px dashed #5fc7b0;outline-offset:-12px}
+#tools{position:absolute;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap}
+#hint{position:absolute;left:12px;bottom:12px;background:#0d1615d9;color:#dfe9e7;padding:6px 10px;border-radius:6px;font-size:13px;pointer-events:none;max-width:80%}
+#pop{position:absolute;background:var(--card);border-radius:8px;padding:12px;box-shadow:0 6px 24px #0006;width:236px}
+#pop p{margin:0 0 10px;font-size:13px;color:var(--mute)}
+#pop .row{display:flex;align-items:center;gap:8px;margin-bottom:8px}#pop output{font-size:22px;font-weight:600;min-width:34px;text-align:center}
+#pop .row button{width:36px}#pop .full{width:100%;margin-top:6px}
+aside{overflow:auto;padding:18px;background:var(--card);border-left:1px solid var(--line)}
+button,.btn{font:inherit;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #58b6a8;outline-offset:1px}
+button.main{background:var(--accent);border-color:var(--accent);color:#fff}button.on{background:#ffe08a;border-color:#ffe08a}
+button:disabled{opacity:.45;cursor:default}
+#total{font-size:68px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
+.stat{display:grid;grid-template-columns:16px 1fr auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.stat i{width:14px;height:14px;border-radius:50%;border:3px solid}.stat b{font-size:20px;font-variant-numeric:tabular-nums}
+.stat small{display:block;color:var(--mute)}
+h2{font-size:15px;margin:24px 0 8px}
+label{display:block;margin:10px 0;font-size:14px}label span{float:right;color:var(--mute)}
+input[type=range],select{width:100%}select,input[type=number]{font:inherit;padding:5px;border:1px solid var(--line);border-radius:6px}
+input[type=range]{accent-color:var(--accent)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#list{list-style:none;margin:0;padding:0}#list button{width:100%;display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;text-align:left}
+#list span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#list button.cur{border-color:var(--accent);background:#e7f2ef}
+.note{font-size:13px;color:var(--mute)}
+@media(max-width:800px){body{display:block;height:auto}#stage{height:62vh}aside{border:0}}
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="view"></canvas>
+  <div id="empty">
+    <h1>Счётчик колоний</h1>
+    <p>Перетащите сюда фото чашек Петри или выберите файлы. Фото обрабатываются на этом компьютере и никуда не отправляются.</p>
+    <div class="acts"><button class="main" data-open>Выбрать фото</button><button id="demo">Показать пример</button></div>
+    <p>Лучше всего: чашка целиком, съёмка строго сверху, ровный фон, без бликов.</p>
+  </div>
+  <div id="tools" hidden>
+    <button data-open>Добавить фото</button><button id="bCircle">Границы чашки</button><button id="bIn" aria-label="Приблизить">+</button><button id="bOut" aria-label="Отдалить">−</button><button id="bFit">Весь кадр</button><button id="bMarks">Скрыть разметку</button>
+  </div>
+  <div id="hint" hidden></div>
+  <div id="pop" hidden>
+    <p id="why"></p>
+    <div class="row"><button id="minus" aria-label="Меньше">−</button><output id="popN"></output><button id="plus" aria-label="Больше">+</button><span>колоний</span></div>
+    <button class="main full" id="okBtn">Подтвердить</button><button class="full" id="noBtn">Это не колония</button>
+  </div>
+</main>
+<aside>
+  <div class="note">Всего колоний, без сомнительных</div>
+  <div id="total" aria-live="polite">–</div>
+  <div style="margin-top:14px">
+    <div class="stat"><i style="border-color:var(--ok)"></i><div>Отдельные</div><b id="nSingle">–</b></div>
+    <div class="stat"><i style="border-color:var(--clump)"></i><div>Слипшиеся<small id="clInfo"></small></div><b id="nClump">–</b></div>
+    <div class="stat"><i style="border-color:var(--unsure);border-style:dashed"></i><div>Сомнительные<small>не входят в общее число</small></div><b id="nUnsure">–</b></div>
+  </div>
+  <div class="acts"><button class="main" id="next" disabled>Проверить сомнительные</button></div>
+  <h2>Настройка поиска</h2>
+  <label>Чувствительность <span id="vSens"></span><input type="range" id="sens" min="-10" max="10" value="0"></label>
+  <label>Разделение слипшихся <span id="vSplit"></span><input type="range" id="split" min="-10" max="10" value="0"></label>
+  <label>Не считать мельче <span id="vMin"></span><input type="range" id="minD" min="0.2" max="3" step="0.1" value="0.5"></label>
+  <label>Диаметр чашки, мм <input type="number" id="dish" min="30" max="200" value="90" style="width:80px;float:right"></label>
+  <label style="clear:both;padding-top:6px">Колонии относительно среды<select id="pol"><option value="0">Определить автоматически</option><option value="1">Светлее среды</option><option value="-1">Темнее среды</option></select></label>
+  <h2>Чашки</h2>
+  <ul id="list"></ul>
+  <div class="acts"><button id="csv" disabled>Таблица для Excel</button><button id="png" disabled>Фото с разметкой</button></div>
+  <p class="note">Вспомогательный инструмент: результат нужно проверить глазами. Для официальных записей GMP программа не валидирована.</p>
+</aside>
+<input type="file" id="file" accept="image/*" multiple hidden>
+
+<script id="algo">
+"use strict";
+// ---- Анализ изображения. Без зависимостей и DOM, чтобы можно было тестировать в Node. ----
+const median=a=>{if(!a.length)return 0;const b=Float32Array.from(a).sort();return b[b.length>>1]};
+
+// Поиск круга чашки: голосование краёв вдоль градиента (преобразование Хафа).
+function findPlate(d,w,h){
+  const k=Math.max(1,Math.min(w,h)/260),W=Math.floor(w/k),H=Math.floor(h/k),g=new Float32Array(W*H);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    let s=0,n=0;const x1=Math.min(w,Math.ceil((x+1)*k)),y1=Math.min(h,Math.ceil((y+1)*k));
+    for(let j=Math.floor(y*k);j<y1;j+=2)for(let i=Math.floor(x*k);i<x1;i+=2){const p=(j*w+i)*4;s+=d[p]+d[p+1]+d[p+2];n++}
+    g[y*W+x]=s/n/3;
+  }
+  const E=[],mags=[];
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
+    const i=y*W+x,gx=g[i+1-W]+2*g[i+1]+g[i+1+W]-g[i-1-W]-2*g[i-1]-g[i-1+W],gy=g[i+W-1]+2*g[i+W]+g[i+W+1]-g[i-W-1]-2*g[i-W]-g[i-W+1],m=Math.hypot(gx,gy);
+    mags.push(m);if(m>12)E.push([x,y,gx/m,gy/m,m]);
+  }
+  const cut=Float32Array.from(mags).sort()[Math.floor(mags.length*.85)],ed=E.filter(e=>e[4]>=cut);
+  const M=Math.min(W,H),bw=(W>>1)+1,bh=(H>>1)+1;let best={s:0};
+  for(let r=M*.28;r<=M*.56;r+=1){
+    const acc=new Float32Array(bw*bh);
+    for(const e of ed)for(const q of[-1,1]){const x=Math.round((e[0]+q*e[2]*r)/2),y=Math.round((e[1]+q*e[3]*r)/2);if(x>0&&y>0&&x<bw-1&&y<bh-1)acc[y*bw+x]++}
+    for(let y=1;y<bh-1;y++)for(let x=1;x<bw-1;x++){
+      const i=y*bw+x;if(!acc[i])continue;let s=0;for(let j=-1;j<=1;j++)s+=acc[i+j*bw-1]+acc[i+j*bw]+acc[i+j*bw+1];
+      s/=2*Math.PI*r;if(s>best.s)best={s,x:x*2,y:y*2,r};
+    }
+  }
+  if(best.s<.3)return{x:w/2,y:h/2,r:Math.min(w,h)*.45,found:false};
+  return{x:(best.x+.5)*k,y:(best.y+.5)*k,r:best.r*k*.93,found:true};
+}
+
+function dist2(mask,w,h){ // точное евклидово расстояние до фона
+  const INF=1e12,f=new Float64Array(w*h),n=Math.max(w,h),v=new Int32Array(n),z=new Float64Array(n+1),t=new Float64Array(n);
+  for(let i=0;i<f.length;i++)f[i]=mask[i]?INF:0;
+  const run=(o,st,len)=>{let k=0;v[0]=0;z[0]=-INF;z[1]=INF;for(let q=0;q<len;q++)t[q]=f[o+q*st];
+    for(let q=1;q<len;q++){let s=(t[q]+q*q-t[v[k]]-v[k]*v[k])/(2*q-2*v[k]);while(k>0&&s<=z[k]){k--;s=(t[q]+q*q-t[v[k]]-v[k]*v[k])/(2*q-2*v[k])}k++;v[k]=q;z[k]=s;z[k+1]=INF}
+    k=0;for(let q=0;q<len;q++){while(z[k+1]<q)k++;f[o+q*st]=(q-v[k])**2+t[v[k]]}};
+  for(let x=0;x<w;x++)run(x,w,h);for(let y=0;y<h;y++)run(y*w,1,w);
+  return f;
+}
+
+function components(mask,w,h){
+  const lab=new Int32Array(w*h),list=[null],st=new Int32Array(w*h);
+  for(let s=0;s<mask.length;s++)if(mask[s]&&!lab[s]){
+    const id=list.length,px=[];let n=1;st[0]=s;lab[s]=id;
+    while(n){const p=st[--n];px.push(p);const x=p%w,y=(p/w)|0;
+      for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const X=x+i,Y=y+j;if(X<0||Y<0||X>=w||Y>=h)continue;const q=Y*w+X;if(mask[q]&&!lab[q]){lab[q]=id;st[n++]=q}}}
+    list.push(px);
+  }
+  return{lab,list};
+}
+
+function fillHoles(mask,w,h,maxHole){
+  const seen=new Uint8Array(w*h),st=new Int32Array(w*h);
+  for(let s=0;s<mask.length;s++)if(!mask[s]&&!seen[s]){
+    const px=[];let n=1,edge=false;st[0]=s;seen[s]=1;
+    while(n){const p=st[--n];px.push(p);const x=p%w,y=(p/w)|0;if(!x||!y||x==w-1||y==h-1){edge=true;continue}
+      for(const q of[p-1,p+1,p-w,p+w])if(!mask[q]&&!seen[q]){seen[q]=1;st[n++]=q}}
+    if(!edge&&px.length<maxHole)for(const p of px)mask[p]=1;
+  }
+}
+
+// Отличие каждой точки от местного фона среды (в единицах Lab).
+function signalMap(d,w,h,c,pol){
+  const N=w*h,L=new Float32Array(N),A=new Float32Array(N),B=new Float32Array(N),inside=new Uint8Array(N);
+  const lin=new Float32Array(256);for(let i=0;i<256;i++){const v=i/255;lin[i]=v<=.04045?v/12.92:((v+.055)/1.055)**2.4}
+  const F=new Float32Array(4097);for(let i=0;i<=4096;i++){const t=i/4096;F[i]=t>.008856?Math.cbrt(t):7.787*t+16/116}
+  const f=t=>F[Math.min(4096,(t*4096+.5)|0)];
+  const x0=Math.max(1,Math.floor(c.x-c.r)),x1=Math.min(w-2,Math.ceil(c.x+c.r)),y0=Math.max(1,Math.floor(c.y-c.r)),y1=Math.min(h-2,Math.ceil(c.y+c.r));
+  const pts=[];
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    if((x-c.x)**2+(y-c.y)**2>c.r*c.r)continue;const i=y*w+x;inside[i]=1;pts.push(i);
+    let r=0,g=0,b=0;for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++){const p=(i+j*w+k)*4;r+=lin[d[p]];g+=lin[d[p+1]];b+=lin[d[p+2]]}
+    r/=9;g/=9;b/=9;const X=f((.4124*r+.3576*g+.1805*b)/.9505),Y=f(.2126*r+.7152*g+.0722*b),Z=f((.0193*r+.1192*g+.9505*b)/1.089);
+    L[i]=116*Y-16;A[i]=500*(X-Y);B[i]=200*(Y-Z);
+  }
+  // фон: медианы по ячейкам, затем медиана по широкому окну
+  const G=72,cs=2*c.r/G,cell=Array.from({length:G*G},()=>[]),gi=v=>Math.max(0,Math.min(G-1,Math.floor(v/cs)));
+  for(let k=0;k<pts.length;k+=2){const i=pts[k];cell[gi(((i/w)|0)-c.y+c.r)*G+gi(i%w-c.x+c.r)].push(i)}
+  const bg=[L,A,B].map(ch=>{
+    const m=cell.map(a=>a.length>3?median(a.map(i=>ch[i])):NaN),o=new Float32Array(G*G),R=7;
+    for(let y=0;y<G;y++)for(let x=0;x<G;x++){const a=[];for(let j=Math.max(0,y-R);j<=Math.min(G-1,y+R);j++)for(let i=Math.max(0,x-R);i<=Math.min(G-1,x+R);i++){const v=m[j*G+i];if(v===v)a.push(v)}o[y*G+x]=a.length?median(a):NaN}
+    const all=median(Array.from(o).filter(v=>v===v));return o.map(v=>v===v?v:all);
+  });
+  const at=(o,x,y)=>{x=Math.max(0,Math.min(G-1.001,(x-c.x+c.r)/cs-.5));y=Math.max(0,Math.min(G-1.001,(y-c.y+c.r)/cs-.5));const i=x|0,j=y|0,u=x-i,v=y-j,p=j*G+i;return(o[p]*(1-u)+o[p+1]*u)*(1-v)+(o[p+G]*(1-u)+o[p+G+1]*u)*v};
+  let up=0,dn=0;
+  for(const i of pts){const x=i%w,y=(i/w)|0;L[i]-=at(bg[0],x,y);A[i]-=at(bg[1],x,y);B[i]-=at(bg[2],x,y);if(L[i]>6)up+=L[i];else if(L[i]<-6)dn-=L[i]}
+  if(!pol)pol=up>=dn?1:-1;
+  const sig=new Float32Array(N);
+  for(const i of pts)sig[i]=Math.max(0,pol*L[i]+.7*Math.hypot(A[i],B[i]));
+  return{sig,inside,pts,pol};
+}
+
+function analyze(d,w,h,c,opt){
+  const o=Object.assign({sens:0,split:0,minD:.5,dish:90,pol:0},opt),N=w*h;
+  const{sig,inside,pts,pol}=signalMap(d,w,h,c,o.pol);
+  const samp=[];for(let k=0;k<pts.length;k+=7)samp.push(sig[pts[k]]);
+  const m=median(samp),sd=1.4826*median(samp.map(v=>Math.abs(v-m)));
+  const k=2**(-o.sens/6),noise=Math.max(6,m+5*sd)*k;
+  const hi=samp.filter(v=>v>noise).sort((a,b)=>a-b),T=Math.max(noise,(hi.length?hi[Math.floor(hi.length*.8)]:0)*.2*k);
+  const pxmm=2*c.r/o.dish,minA=Math.max(6,Math.PI/4*(o.minD*pxmm)**2),plateA=Math.PI*c.r*c.r;
+  // грубая маска, затем граница каждого пятна на половине его собственной яркости
+  let mask=new Uint8Array(N);for(const i of pts)if(sig[i]>T)mask[i]=1;
+  const rough=components(mask,w,h);mask=new Uint8Array(N);
+  for(let q=1;q<rough.list.length;q++){const px=rough.list[q];if(px.length<minA*.6)continue;
+    const s=Float32Array.from(px,p=>sig[p]).sort(),t=Math.max(T,s[Math.floor(s.length*.85)]*.5);for(const p of px)if(sig[p]>=t)mask[p]=1}
+  fillHoles(mask,w,h,plateA*.01);
+  const D=dist2(mask,w,h),{lab,list}=components(mask,w,h);
+  const objs=[],hRel=.1*2**(-o.split/5);
+  for(let q=1;q<list.length;q++){
+    const px=list[q],A=px.length;if(A<minA){for(const p of px)lab[p]=0;continue}
+    let sx=0,sy=0,ss=0,edge=false;for(const p of px){const x=p%w,y=(p/w)|0;sx+=x;sy+=y;ss+=sig[p];if(!edge&&(x-c.x)**2+(y-c.y)**2>(c.r-2)**2)edge=true}
+    const cx=sx/A,cy=sy/A;let xx=1/12,yy=1/12,xy=0;for(const p of px){const x=p%w-cx,y=((p/w)|0)-cy;xx+=x*x/A;yy+=y*y/A;xy+=x*y/A}
+    const root=Math.sqrt((xx-yy)**2/4+xy*xy),l1=(xx+yy)/2+root,l2=Math.max(.05,(xx+yy)/2-root);
+    const ratio=Math.sqrt(l1/l2),fill=A/(4*Math.PI*Math.sqrt(l1*l2));
+    if(edge&&ratio>5){for(const p of px)lab[p]=0;continue} // дуга бортика
+    objs.push({id:q,x:cx,y:cy,area:A,ratio,fill,sig:ss/A,edge,peaks:peaksOf(px,D,w,hRel)});
+  }
+  const good=objs.filter(b=>b.peaks.length==1&&b.ratio<1.3&&b.fill>.93&&!b.edge),ref=good.length>=3?median(good.map(b=>b.area)):0,refS=good.length>=3?median(good.map(b=>b.sig)):0;
+  for(const b of objs){
+    b.n=b.peaks.length;let why="";
+    if(b.edge)why="Касается границы области подсчёта.";
+    else if(b.fill<.72&&b.n<3)why="Неправильная форма: возможно, надпись, царапина или блик.";
+    else if(b.n==1&&(b.ratio>1.4||b.fill<.88))why="Вытянутая форма: возможно, слиплись две колонии.";
+    else if(ref&&b.area<ref*.12)why="Намного мельче остальных: возможно, пузырёк или соринка.";
+    else if(refS&&b.sig<refS*.35)why="Намного бледнее остальных.";
+    else if(ref&&b.n>1&&b.area>ref*b.n*3)why="Большое слияние: число колоний внутри оценить трудно.";
+    else if(b.area>plateA*.06)why="Очень крупное пятно: возможно, сплошной рост.";
+    b.cat=why?"unsure":b.n>1?"clump":"single";b.why=why||(b.n>1?"Слипшиеся колонии.":"Отдельная колония.");
+  }
+  return{objs,lab,pol};
+}
+
+// Вершины карты расстояний; соседние сливаются, если перемычка между ними почти не уже их самих.
+function peaksOf(px,D,w,hRel){
+  const ord=Int32Array.from(px).sort((a,b)=>D[b]-D[a]||a-b),own=new Map(),par=[],top=[],pos=[];
+  const root=a=>{while(par[a]!=a)a=par[a]=par[par[a]];return a};
+  for(const p of ord){
+    const v=Math.sqrt(D[p]);let r=-1;
+    for(const q of[p-1,p+1,p-w,p+w,p-w-1,p-w+1,p+w-1,p+w+1]){const l=own.get(q);if(l===undefined)continue;const a=root(l);
+      if(r<0)r=a;else if(a!=r){let hiR=r,lo=a;if(top[lo]>top[hiR]){hiR=a;lo=r}
+        if(lo in dead){r=hiR;continue}
+        if(top[lo]-v<Math.max(.7,hRel*top[lo])){par[lo]=hiR;r=hiR}else r=hiR}}
+    if(r<0){r=par.length;par.push(r);top.push(v);pos.push(p)}
+    own.set(p,r);
+  }
+  return par.map((_,i)=>i).filter(i=>par[i]==i).map(i=>({x:pos[i]%w,y:(pos[i]/w)|0,r:top[i]}));
+}
+const dead={};
+
+// Искусственная чашка с известным ответом: для примера и тестов.
+function demoPlate(seed,o){
+  o=Object.assign({size:1200,singles:45,pairs:6,dark:false,noise:3,rmin:9,rmax:17},o);
+  let s=seed;const rnd=()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+  const S=o.size,c=S/2,R=S*.44,cols=[],far=(x,y,r)=>cols.every(q=>Math.hypot(q.x-x,q.y-y)>q.r+r+7);
+  const spot=need=>{for(;;){const a=rnd()*6.283,q=Math.sqrt(rnd())*(R*.86-need),x=c+q*Math.cos(a),y=c+q*Math.sin(a);if(far(x,y,need))return[x,y]}};
+  const rr=()=>o.rmin+rnd()*(o.rmax-o.rmin);
+  for(let i=0;i<o.pairs;i++){const r=rr(),r2=r*(.8+rnd()*.3),[x,y]=spot(r*3),a=rnd()*6.283,e=(r+r2)*(.72+rnd()*.2);cols.push({x,y,r},{x:x+e*Math.cos(a),y:y+e*Math.sin(a),r:r2})}
+  for(let i=0;i<o.singles;i++){const r=rr(),[x,y]=spot(r);cols.push({x,y,r})}
+  const d=new Uint8ClampedArray(S*S*4),ag=o.dark?[226,206,160]:[150,62,48],cl=o.dark?[120,40,60]:[238,226,196];
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+    const q=Math.hypot(x-c,y-c),sh=1+.12*(x-y)/S;let p=q>R*1.02?[52,58,60]:q>R*.97?[196,202,204]:ag.map(v=>v*sh);
+    if(q<R*.97)for(const k of cols){const e=Math.hypot(x-k.x,y-k.y);if(e<k.r+1.5){const a=Math.min(1,(k.r+1.5-e)/3);p=p.map((v,i)=>v*(1-a)+cl[i]*sh*a)}}
+    const n=(rnd()+rnd()+rnd()-1.5)*2*o.noise,i=(y*S+x)*4;d[i]=p[0]+n;d[i+1]=p[1]+n;d[i+2]=p[2]+n;d[i+3]=255;
+  }
+  return{d,w:S,h:S,total:cols.length,cols,clumped:o.pairs*2};
+}
+</script>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id),cv=$("view"),cx=cv.getContext("2d"),COL={single:[20,190,130],clump:[255,150,30],unsure:[255,60,170],no:[130,140,140]};
+const plates=[];let cur=null,sel=null,view={s:1,x:0,y:0},circleMode=false,marks=true,busy=0;
+const word=(n,a,b,c)=>n%10==1&&n%100!=11?a:n%10>1&&n%10<5&&(n%100<10||n%100>20)?b:c;
+
+function opts(){return{sens:+$("sens").value,split:+$("split").value,minD:+$("minD").value,dish:Math.min(200,Math.max(30,+$("dish").value||90)),pol:+$("pol").value}}
+function showOpts(){for(const[a,b]of[["sens","vSens"],["split","vSplit"]]){const v=+$(a).value;$(b).textContent=v>0?"+"+v:v}$("vMin").textContent=(+$("minD").value).toFixed(1).replace(".",",")+" мм"}
+function putOpts(o){for(const k in o)$(k).value=o[k];showOpts()}
+
+function addPlate(name,canvas){
+  const w=canvas.width,h=canvas.height,p={name,canvas,w,h,data:canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data,dec:[],opt:opts()};
+  p.circle=findPlate(p.data,w,h);run(p);plates.push(p);return p;
+}
+function run(p){const r=analyze(p.data,p.w,p.h,p.circle,p.opt);p.base=r.objs;p.lab=r.lab;apply(p)}
+// ручные решения хранятся точками и переживают пересчёт
+function apply(p){
+  p.objs=p.base.map(b=>({...b}));const by=new Map(p.objs.map(b=>[b.id,b]));
+  p.dec.forEach((d,i)=>{const b=by.get(p.lab[Math.round(d.y)*p.w+Math.round(d.x)]);
+    const res={n:d.n,cat:d.n==0?"no":d.n==1?"single":"clump",why:"Проверено вручную.",dec:d};
+    if(b)Object.assign(b,res);else if(d.n)p.objs.push({id:-1-i,x:d.x,y:d.y,peaks:[],manual:true,...res,why:"Добавлено вручную."})});
+  const ov=document.createElement("canvas");ov.width=p.w;ov.height=p.h;const c=ov.getContext("2d"),im=c.createImageData(p.w,p.h),L=p.lab,w=p.w;
+  for(let i=w*2;i<L.length-w*2;i++){const l=L[i];if(!l)continue;if(L[i-1]!=l||L[i+1]!=l||L[i-w]!=l||L[i+w]!=l||L[i-2]!=l||L[i+2]!=l||L[i-2*w]!=l||L[i+2*w]!=l){const k=COL[by.get(l).cat];im.data.set([k[0],k[1],k[2],255],i*4)}}
+  c.putImageData(im,0,0);p.overlay=ov;
+}
+function stats(p){const s={single:0,clump:0,groups:0,unsure:0};for(const b of p.objs){if(b.cat=="single")s.single++;else if(b.cat=="clump"){s.clump+=b.n;s.groups++}else if(b.cat=="unsure")s.unsure++}s.total=s.single+s.clump;return s}
+
+function paint(c,p,s,full){ // разметка поверх фото, s — экранный масштаб
+  c.drawImage(p.canvas,0,0);if(!marks&&!full)return;c.drawImage(p.overlay,0,0);
+  c.lineWidth=2/s;c.strokeStyle="#7fe3ff";c.setLineDash([8/s,6/s]);c.beginPath();c.arc(p.circle.x,p.circle.y,p.circle.r,0,7);c.stroke();c.setLineDash([]);
+  c.font=`600 ${14/s}px "Segoe UI",sans-serif`;c.textAlign="center";c.textBaseline="middle";
+  for(const b of p.objs){const rgb=`rgb(${COL[b.cat]})`,R=b.area?Math.sqrt(b.area/Math.PI)*Math.max(1,Math.sqrt(b.ratio)):9/s;
+    if(b.manual){c.strokeStyle=rgb;c.lineWidth=3/s;c.beginPath();c.arc(b.x,b.y,R,0,7);c.stroke()}
+    if(b.cat=="clump"){c.fillStyle=rgb;for(const q of b.peaks){c.beginPath();c.arc(q.x,q.y,2.5/s,0,7);c.fill()}}
+    const t=b.cat=="clump"?b.n:b.cat=="unsure"?"?":b.cat=="no"?"×":"";
+    if(t!==""){c.lineWidth=4/s;c.strokeStyle="#111";c.fillStyle=rgb;const y=b.y-R-9/s;c.strokeText(t,b.x,y);c.fillText(t,b.x,y)}
+    if(b===sel&&!full){c.strokeStyle="#fff";c.lineWidth=2/s;c.beginPath();c.arc(b.x,b.y,R+7/s,0,7);c.stroke()}
+  }
+}
+function draw(){
+  const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;if(cv.width!=Math.round(W*r)||cv.height!=Math.round(H*r)){cv.width=Math.round(W*r);cv.height=Math.round(H*r)}
+  cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,cv.width,cv.height);if(!cur)return;
+  cx.setTransform(view.s*r,0,0,view.s*r,view.x*r,view.y*r);paint(cx,cur,view.s);placePop();
+}
+function fit(){if(!cur)return;const W=cv.clientWidth,H=cv.clientHeight;view.s=Math.min(W/cur.w,H/cur.h)*.98;view.x=(W-cur.w*view.s)/2;view.y=(H-cur.h*view.s)/2;draw()}
+function refresh(){
+  const on=!!cur;$("empty").hidden=on;$("tools").hidden=!on;$("csv").disabled=$("png").disabled=!on;
+  if(on){const s=stats(cur);$("total").textContent=s.total;$("nSingle").textContent=s.single;$("nClump").textContent=s.clump;$("nUnsure").textContent=s.unsure;
+    $("clInfo").textContent=s.groups?`в ${s.groups} ${word(s.groups,"скоплении","скоплениях","скоплениях")}`:"";$("next").disabled=!s.unsure;
+    if(!busy)hint(circleMode?"Тяните край круга, чтобы изменить размер, или середину, чтобы сдвинуть.":!cur.circle.found?"Край чашки не найден. Нажмите «Границы чашки» и поставьте круг вручную.":"Клик по колонии: исправить. Клик по пустому месту: добавить. Колесо или щипок: масштаб.")}
+  $("list").replaceChildren(...plates.map(p=>{const li=document.createElement("li"),b=document.createElement("button"),s=stats(p),a=document.createElement("span"),n=document.createElement("span");a.textContent=p.name;n.textContent=s.total+(s.unsure?` + ${s.unsure}?`:"");b.append(a,n);b.className=p===cur?"cur":"";b.onclick=()=>show(p);li.append(b);return li}));
+  draw();
+}
+function hint(t){$("hint").hidden=false;$("hint").textContent=t}
+function show(p){cur=p;sel=null;circleMode=false;$("bCircle").classList.remove("on");putOpts(p.opt);refresh();fit()}
+function rerun(){if(!cur)return;cur.opt=opts();sel=null;run(cur);refresh()}
+
+async function open(files){
+  const bad=[];busy=1;let last=null;
+  for(const f of files){hint(`Считаю: ${f.name}`);await new Promise(r=>setTimeout(r,20));
+    try{const b=await createImageBitmap(f),k=Math.min(1,1600/Math.max(b.width,b.height)),c=document.createElement("canvas");c.width=Math.round(b.width*k);c.height=Math.round(b.height*k);
+      const g=c.getContext("2d",{willReadFrequently:true});g.imageSmoothingQuality="high";g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(b,0,0,c.width,c.height);last=addPlate(f.name,c)}catch(e){console.error(e);bad.push(f.name)}}
+  busy=0;if(last)show(last);else $("hint").hidden=true;
+  if(bad.length)alert("Не удалось открыть: "+bad.join(", ")+".\nНужен JPG или PNG. Фото HEIC с iPhone сначала сохраните как JPG.");
+}
+
+// --- правка ---
+function decide(n){if(!sel)return;const at=sel.dec||(()=>{const q=sel.peaks[0];return{x:q.x,y:q.y}})();const d={x:at.x,y:at.y,n},id=sel.id;
+  cur.dec=cur.dec.filter(e=>e!==sel.dec);if(!(sel.manual&&!n))cur.dec.push(d);apply(cur);sel=cur.objs.find(b=>b.dec===d)||null;refresh()}
+function placePop(){const p=$("pop");p.hidden=!sel;if(!sel)return;$("why").textContent=sel.why;$("popN").textContent=sel.n;
+  const x=view.x+sel.x*view.s,y=view.y+sel.y*view.s,W=cv.clientWidth,H=cv.clientHeight,ph=p.offsetHeight;
+  p.style.left=Math.max(8,x+290>W?x-276:x+40)+"px";p.style.top=Math.max(8,Math.min(H-ph-8,y-ph/2))+"px"}
+function nextUnsure(){const u=cur&&cur.objs.find(b=>b.cat=="unsure");sel=u||null;if(u){view.s=Math.max(view.s,1.6);view.x=cv.clientWidth/2-u.x*view.s;view.y=cv.clientHeight/2-u.y*view.s}refresh()}
+$("plus").onclick=()=>decide(sel.n+1);$("minus").onclick=()=>decide(Math.max(0,sel.n-1));
+let review=false;$("next").onclick=()=>{review=true;nextUnsure()};
+const done=n=>{decide(n);if(review&&cur.objs.some(b=>b.cat=="unsure"))nextUnsure();else{review=false;sel=null;refresh()}};
+$("okBtn").onclick=()=>done(sel.n);$("noBtn").onclick=()=>done(0);
+
+const pt=e=>{const r=cv.getBoundingClientRect(),X=e.clientX-r.left,Y=e.clientY-r.top;return{X,Y,x:(X-view.x)/view.s,y:(Y-view.y)/view.s}};
+let drag=null;const fingers=new Map();let pinch=null;
+function zoomAt(X,Y,s){const x=(X-view.x)/view.s,y=(Y-view.y)/view.s;view.s=Math.min(12,Math.max(.1,s));view.x=X-x*view.s;view.y=Y-y*view.s;draw()}
+const two=()=>{const[a,b]=[...fingers.values()];return{d:Math.hypot(a.X-b.X,a.Y-b.Y)||1,X:(a.X+b.X)/2,Y:(a.Y+b.Y)/2}};
+$("bIn").onclick=()=>zoomAt(cv.clientWidth/2,cv.clientHeight/2,view.s*1.5);$("bOut").onclick=()=>zoomAt(cv.clientWidth/2,cv.clientHeight/2,view.s/1.5);
+cv.onpointerdown=e=>{if(!cur)return;cv.setPointerCapture(e.pointerId);const p=pt(e),c=cur.circle;fingers.set(e.pointerId,p);if(fingers.size==2){if(drag&&circleMode)cur.circle=drag.c;drag=null;pinch=two();return}if(fingers.size>2)return;drag={p,vx:view.x,vy:view.y,c:{...c},moved:false,edge:Math.hypot(p.x-c.x,p.y-c.y)>c.r*.8}};
+cv.onpointermove=e=>{if(fingers.has(e.pointerId))fingers.set(e.pointerId,pt(e));if(pinch&&fingers.size==2){const q=two();view.x+=q.X-pinch.X;view.y+=q.Y-pinch.Y;zoomAt(q.X,q.Y,view.s*q.d/pinch.d);pinch=q;return}if(!drag)return;const p=pt(e);if(Math.hypot(p.X-drag.p.X,p.Y-drag.p.Y)>4)drag.moved=true;if(!drag.moved)return;
+  if(circleMode){const c=drag.c;cur.circle=drag.edge?{...c,found:true,r:Math.max(40,Math.hypot(p.x-c.x,p.y-c.y))}:{...c,found:true,x:c.x+p.x-drag.p.x,y:c.y+p.y-drag.p.y}}
+  else{view.x=drag.vx+p.X-drag.p.X;view.y=drag.vy+p.Y-drag.p.Y}draw()};
+cv.onpointerup=e=>{fingers.delete(e.pointerId);pinch=null;if(!drag)return;const g=drag;drag=null;if(circleMode){if(g.moved){sel=null;run(cur);refresh()}return}if(g.moved)return;
+  review=false;const p=pt(e),x=Math.round(p.x),y=Math.round(p.y);if(x<0||y<0||x>=cur.w||y>=cur.h){sel=null;return refresh()}
+  const l=cur.lab[y*cur.w+x];let b=cur.objs.find(o=>o.id===l&&l);if(!b){let m=10/view.s;for(const o of cur.objs){const q=Math.max(0,Math.hypot(o.x-x,o.y-y)-(o.area?Math.sqrt(o.area/Math.PI):0));if(q<m){m=q;b=o}}}
+  if(b)sel=b;else if(sel)sel=null;else{cur.dec.push({x,y,n:1});apply(cur)}refresh()};
+cv.onpointercancel=e=>{fingers.delete(e.pointerId);pinch=null;drag=null};
+cv.addEventListener("wheel",e=>{if(!cur)return;e.preventDefault();const p=pt(e);zoomAt(p.X,p.Y,view.s*Math.exp(-e.deltaY*.0015))},{passive:false});
+addEventListener("keydown",e=>{if(!sel||/INPUT|SELECT/.test(e.target.tagName))return;if(e.key=="Escape"){sel=null;refresh()}else if(/^[0-9]$/.test(e.key))done(+e.key)});
+
+$("bCircle").onclick=()=>{circleMode=!circleMode;$("bCircle").classList.toggle("on",circleMode);sel=null;refresh()};
+$("bFit").onclick=fit;$("bMarks").onclick=()=>{marks=!marks;$("bMarks").textContent=marks?"Скрыть разметку":"Показать разметку";draw()};
+let tm;for(const i of["sens","split","minD","dish","pol"])$(i).oninput=()=>{showOpts();clearTimeout(tm);const p=cur;tm=setTimeout(()=>{if(cur===p)rerun()},250)};
+document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>$("file").click());$("file").onchange=e=>{const f=[...e.target.files];e.target.value="";open(f)};
+const st=$("stage");addEventListener("dragover",e=>{e.preventDefault();st.classList.add("drag")});addEventListener("dragleave",e=>{if(!e.relatedTarget)st.classList.remove("drag")});
+addEventListener("drop",e=>{e.preventDefault();st.classList.remove("drag");open([...e.dataTransfer.files])});
+addEventListener("resize",()=>cur&&fit());
+$("demo").onclick=()=>{const q=demoPlate(7),c=document.createElement("canvas");c.width=q.w;c.height=q.h;c.getContext("2d").putImageData(new ImageData(q.d,q.w,q.h),0,0);show(addPlate("Пример (нарисованная чашка)",c))};
+function save(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+$("csv").onclick=()=>{const q=v=>`"${String(v).replace(/^[=+@-]/,"'$&").replace(/"/g,'""')}"`,rows=[["Файл","Всего колоний","Отдельные","Слипшиеся","Скоплений","Сомнительные","Ручных правок"].map(q).join(";")];
+  for(const p of plates){const s=stats(p);rows.push([q(p.name),s.total,s.single,s.clump,s.groups,s.unsure,p.dec.length].join(";"))}save(new Blob(["\ufeff"+rows.join("\r\n")],{type:"text/csv"}),"колонии.csv")};
+$("png").onclick=()=>{const c=document.createElement("canvas");c.width=cur.w;c.height=cur.h+50;const g=c.getContext("2d"),s=stats(cur);paint(g,cur,1,true);g.fillStyle="#111";g.fillRect(0,cur.h,cur.w,50);g.fillStyle="#fff";g.textAlign="left";g.font='600 20px "Segoe UI",sans-serif';g.fillText(`Всего ${s.total}: отдельные ${s.single}, слипшиеся ${s.clump}. Сомнительные: ${s.unsure}`,16,cur.h+25,cur.w-32);
+  c.toBlob(b=>save(b,cur.name.replace(/\.\w+$/,"")+" разметка.png"))};
+showOpts();
+</script>
+</body>
+</html>
